@@ -1,9 +1,18 @@
 // Automated tests for Fog Harbor Lighthouse: Tidal Maze.
 // Run: node tests/run.mjs   (exits non-zero on any failure)
+import { readFileSync } from 'node:fs';
 import {
   LEVELS, PARSED_LEVELS, newGame, step, solve, hint, isLit, walkable,
-  beastAt, generateEndless, shardsDone, starsFor,
+  beastAt, generateEndless, shardsDone, starsFor, parTimeFor, timeState,
 } from '../game/src/logic.js';
+import {
+  createAudioState, toggleMusic, toggleSfx, setUrgentState, barSeconds,
+  PROGRESSION, MELODY,
+} from '../game/src/audio.js';
+import {
+  createMotion, retargetMotion, advanceMotion, motionSpeed, keeperPose,
+  createSpring, impulseSpring, advanceSpring,
+} from '../game/src/anim.js';
 
 let pass = 0, fail = 0;
 function ok(cond, msg) {
@@ -154,13 +163,137 @@ console.log('optimal steps per level:', optimals.join(', '));
 
 // 12. Level metadata sanity: names, tips, shard/beacon overlays on walkable-ish tiles.
 LEVELS.forEach((def, i) => {
-  ok(def.name && def.cn && def.tip, `level ${i + 1} has name/cn/tip`);
+  ok(def.name && def.tip, `level ${i + 1} has name/tip`);
   const level = PARSED_LEVELS[i];
   ok(level.start && level.exit && level.light, `level ${i + 1} has start/exit/lighthouse`);
   for (const [x, y] of [...level.shards, ...level.beacons]) {
     ok('pf.gG'.includes(level.tiles[y][x]), `level ${i + 1} overlay at ${x},${y} on a path tile`);
   }
 });
+
+// 13. Tide clock: par time is generous, final 10% is urgent, zero expires.
+{
+  eq(parTimeFor(11), 90, 'par time floors at 90s');
+  eq(parTimeFor(25), 125, 'par time scales with optimal steps');
+  ok(parTimeFor(70) <= 300, 'par time capped for long endless routes');
+  const par = parTimeFor(20); // 100s
+  eq(timeState(0, par).urgent, false, 'not urgent at start');
+  eq(timeState(par * 0.89, par).urgent, false, 'not urgent before final 10%');
+  eq(timeState(par * 0.90, par).urgent, true, 'urgent exactly at final 10%');
+  eq(timeState(par * 0.99, par).urgent, true, 'urgent near zero');
+  eq(timeState(par, par).expired, true, 'expired at par');
+  eq(timeState(par + 30, par).remaining, 0, 'remaining never negative');
+  // Every handcrafted level gets a par time a thinking player can beat.
+  PARSED_LEVELS.forEach((level, i) => {
+    ok(parTimeFor(solve(level).steps) >= 90, `level ${i + 1} par time generous`);
+  });
+}
+
+// 14. Audio state machine: independent music/SFX mute, urgent tempo.
+{
+  let a = createAudioState();
+  eq(a.musicOn && a.sfxOn && !a.urgent && !a.started, true, 'audio starts calm, both buses on');
+  a = toggleMusic(a);
+  eq(a.musicOn, false, 'music toggles off');
+  eq(a.sfxOn, true, 'SFX unaffected by music toggle');
+  a = toggleSfx(a);
+  eq(a.sfxOn, false, 'SFX toggles off independently');
+  a = setUrgentState(a, true);
+  eq(a.urgent, true, 'urgent flag sets');
+  ok(barSeconds(true) < barSeconds(false), 'urgent tempo is faster');
+  eq(PROGRESSION.length, 4, 'four-chord progression');
+  ok(PROGRESSION.every((c) => c.length === 5 && c.every((f) => f > 30 && f < 400)),
+    'chord frequencies in a gentle range');
+  ok(MELODY.length >= 5, 'pentatonic melody pool present');
+}
+
+// 15. Page is fully English: no CJK characters in any shipped game source.
+{
+  const files = ['game/index.html', 'game/src/main.js', 'game/src/render.js',
+    'game/src/logic.js', 'game/src/audio.js', 'game/src/anim.js'];
+  for (const f of files) {
+    const src = readFileSync(new URL('../' + f, import.meta.url), 'utf8');
+    ok(!/[\u3400-\u9fff]/.test(src), `${f} has no CJK text`);
+  }
+  const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
+  ok(html.includes('TIME LEFT') && html.includes('btnMusic') && html.includes('timeoutOverlay'),
+    'HUD has countdown, music toggle and timeout overlay');
+}
+
+// 16. Walk motion: spring start/settle, velocity carried across chained
+// steps, gait footfalls, smooth turning, pose and plank-dip springs.
+{
+  const run = (motion, seconds, opts) => {
+    const events = [];
+    let peak = 0;
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      events.push(...advanceMotion(motion, 1 / 60, opts));
+      peak = Math.max(peak, motionSpeed(motion));
+    }
+    return { events, peak };
+  };
+  // One tile: eases out of rest, peaks mid-stride, lands exactly on target.
+  const m = createMotion(2, 2);
+  retargetMotion(m, 3, 2, { face: 1 });
+  advanceMotion(m, 1 / 60);
+  const startSpeed = motionSpeed(m);
+  const one = run(m, 1.2);
+  ok(startSpeed > 0 && startSpeed < one.peak * 0.55,
+    `walk accelerates from rest (start ${startSpeed.toFixed(2)}, peak ${one.peak.toFixed(2)})`);
+  ok(one.peak > 2.2 && one.peak < 5.6, `walk peak speed is brisk, not a teleport (${one.peak.toFixed(2)})`);
+  eq(m.x, 3, 'walk lands exactly on the target tile');
+  eq(m.settled, true, 'walk settles after landing');
+  ok(one.events.filter((e) => e.type === 'footfall').length >= 2,
+    'one tile produces two footfalls for step sounds');
+  ok(one.events.some((e) => e.type === 'landed'), 'landing event fires once settled');
+  ok(m.phase > 0.9 && m.phase < 1.2, `gait phase tracks distance (${m.phase.toFixed(2)} cycles/tile)`);
+
+  // Chained steps: retargeting mid-stride must not reset velocity.
+  const chain = createMotion(0, 0);
+  retargetMotion(chain, 1, 0);
+  run(chain, 0.16);
+  const speedBefore = motionSpeed(chain);
+  retargetMotion(chain, 2, 0);
+  advanceMotion(chain, 1 / 60);
+  ok(motionSpeed(chain) > speedBefore * 0.8,
+    `chained step keeps velocity (${speedBefore.toFixed(2)} -> ${motionSpeed(chain).toFixed(2)})`);
+  run(chain, 1.4);
+  eq(chain.x, 2, 'chained walk still lands exactly');
+
+  // Turning sweeps through profile instead of snapping.
+  const turn = createMotion(0, 0, { face: 1 });
+  retargetMotion(turn, -1, 0, { face: -1 });
+  advanceMotion(turn, 1 / 60);
+  ok(turn.face < 1 && turn.face > 0.4, `turn starts smoothly (face ${turn.face.toFixed(2)})`);
+  run(turn, 0.8);
+  ok(turn.face < -0.9, 'turn completes to the new facing');
+
+  // Pose: legs alternate, arms counter-swing, lantern/hat lag, idle breathes.
+  const poseA = keeperPose({ phase: 0.25, amp: 1, time: 0 });
+  const poseB = keeperPose({ phase: 0.75, amp: 1, time: 0 });
+  ok(poseA.legSwing > 0.9 && poseB.legSwing < -0.9, 'legs split opposite ways mid-stride');
+  ok(poseA.armSwing < 0 && poseB.armSwing > 0, 'arms counter-swing the legs');
+  const passing = keeperPose({ phase: 0, amp: 1, time: 0 });
+  ok(passing.bob > poseA.bob, 'body rises as legs pass, dips at footfall');
+  ok(Math.abs(passing.lanternSwing) > 0.1, 'lantern trails the stride with lag');
+  const idle = keeperPose({ phase: 0, amp: 0, time: 1.2 });
+  ok(Math.abs(idle.breath) > 0.1 && Math.abs(idle.legSwing) < 0.01,
+    'idle keeper breathes with still legs');
+  const reduced = keeperPose({ phase: 0.25, amp: 1, time: 0, reduce: true });
+  ok(reduced.bob < poseA.bob * 0.45 && Math.abs(reduced.sway) < Math.abs(poseA.sway),
+    'reduced motion weakens bob and sway');
+
+  // Plank dip spring dips then rebounds back to rest.
+  const dip = createSpring(0);
+  impulseSpring(dip, 2.6);
+  let maxDip = 0;
+  for (let t = 0; t < 1.2; t += 1 / 60) {
+    advanceSpring(dip, 1 / 60);
+    maxDip = Math.max(maxDip, dip.value);
+  }
+  ok(maxDip > 0.08, `plank dips under a boot (${maxDip.toFixed(3)})`);
+  eq(dip.value, 0, 'plank dip springs back to rest');
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
