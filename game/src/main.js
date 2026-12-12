@@ -2,10 +2,14 @@
 // HUD, progress. Rules live in logic.js, drawing in render.js, sound in audio.js.
 import {
   PARSED_LEVELS, newGame, step, solve, hint, isLit, beastAt, generateEndless,
-  starsFor, ACTIONS,
+  starsFor, ACTIONS, parTimeFor, timeState, shardsDone,
 } from './logic.js';
 import { createRenderer } from './render.js';
-import { sfx, setMuted, isMuted } from './audio.js';
+import { sfx, setMusicOn, setSfxOn, isMusicOn, isSfxOn, setUrgent } from './audio.js';
+import {
+  createMotion, retargetMotion, snapMotion, advanceMotion, motionSpeed,
+  createSpring, impulseSpring, advanceSpring, clamp,
+} from './anim.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -13,7 +17,7 @@ const renderer = createRenderer(canvas);
 
 // --- Progress (stars per level, settings) -----------------------------------
 const SAVE_KEY = 'fogharbor-progress-v1';
-let progress = { stars: {}, reduce: false, muted: false };
+let progress = { stars: {}, reduce: false, muted: false, musicMuted: false };
 try {
   const raw = localStorage.getItem(SAVE_KEY);
   if (raw) progress = { ...progress, ...JSON.parse(raw) };
@@ -21,10 +25,11 @@ try {
 function saveProgress() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(progress)); } catch { /* ignore */ }
 }
-setMuted(!!progress.muted);
+setSfxOn(!progress.muted);
+setMusicOn(!progress.musicMuted);
 
 // --- Session state ------------------------------------------------------------
-let screen = 'menu'; // menu | play | pause | win
+let screen = 'menu'; // menu | play | pause | win | timeout
 let level = PARSED_LEVELS[0];
 let levelIndex = 0; // -1 = endless
 let endlessSeed = null;
@@ -32,27 +37,36 @@ let state = newGame(level);
 let optimal = solve(level)?.steps ?? null;
 let undoStack = [];
 let elapsed = 0, timerRunning = false;
+let parTime = parTimeFor(optimal);
+let urgent = false, dangerCooldownUntil = 0;
 let hintDir = null, hintUntil = 0;
 let toastTimer = 0;
 
-// Animation state (visual only; rules already applied to `state`).
+// Animation state (visual only; rules already applied to `state`). The
+// keeper and beast move on velocity-preserving springs (anim.js), so
+// chained steps flow into one continuous walk instead of restarting a
+// tween per tile.
 const anim = {
-  keeperPos: [...level.start], keeperFrom: [...level.start], keeperTo: [...level.start],
-  keeperT: 1, keeperDur: 0.24, face: 1,
-  beastPos: null, beastFrom: null, beastTo: null, beastT: 1,
+  keeperPos: [...level.start],
+  keeperMotion: createMotion(level.start[0], level.start[1]),
+  gaitAmp: 0, lastFootfallAt: -1,
+  beastPos: null,
+  beastMotion: null,
   beamFloat: level.beam0, beamFrom: level.beam0, beamTo: level.beam0, beamT: 1,
-  raise: new Map(), gateOpen: new Map(),
-  particles: [], rings: [], trauma: 0,
+  raise: new Map(), gateOpen: new Map(), plankDip: new Map(),
+  particles: [], rings: [], trauma: 0, frozen: false,
 };
 
 function resetAnim() {
+  snapMotion(anim.keeperMotion, state.x, state.y, { face: 1 });
   anim.keeperPos = [state.x, state.y];
-  anim.keeperFrom = [state.x, state.y];
-  anim.keeperTo = [state.x, state.y];
-  anim.keeperT = 1;
+  anim.gaitAmp = 0;
   const beast = beastAt(level, state.steps);
+  anim.beastMotion = beast
+    ? createMotion(beast[0], beast[1], { omega: 9.5, zeta: 1.05 })
+    : null;
   anim.beastPos = beast ? [...beast] : null;
-  anim.beastFrom = anim.beastPos; anim.beastTo = anim.beastPos; anim.beastT = 1;
+  anim.plankDip.clear();
   anim.beamFloat = state.a; anim.beamFrom = state.a; anim.beamTo = state.a; anim.beamT = 1;
   anim.raise.clear(); anim.gateOpen.clear();
   for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
@@ -78,16 +92,22 @@ function startLevel(idx, seed = null) {
   state = newGame(level);
   undoStack = [];
   elapsed = 0; timerRunning = false;
+  parTime = parTimeFor(optimal);
+  urgent = false; setUrgent(false);
+  document.body.classList.remove('urgent', 'urgent-reduce');
+  $('timerChip').classList.remove('urgent');
   hintDir = null;
   resetAnim();
+  anim.frozen = false;
   screen = 'play';
   $('menuOverlay').classList.add('hidden');
   $('pauseOverlay').classList.add('hidden');
   $('winOverlay').classList.add('hidden');
+  $('timeoutOverlay').classList.add('hidden');
   $('levelName').textContent = levelIndex >= 0
-    ? `${levelIndex + 1}. ${level.name} ${level.cn}`
-    : `${level.name} · ${level.cn}`;
-  $('tip').innerHTML = `<b>${level.name} ${level.cn}</b> — ${level.tip}`;
+    ? `${levelIndex + 1}. ${level.name}`
+    : level.name;
+  $('tip').innerHTML = `<b>${level.name}</b> — ${level.tip}`;
   updateHud();
 }
 
@@ -101,7 +121,7 @@ function countBits(n) { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; 
 function updateHud() {
   $('steps').textContent = state.steps;
   $('optimal').textContent = optimal ?? '–';
-  $('timer').textContent = fmtTime(elapsed);
+  $('timer').textContent = fmtTime(Math.ceil(timeState(elapsed, parTime).remaining));
   $('shards').textContent = `◆ ${countBits(state.shardMask)}/${level.shards.length}`;
   $('beacons').textContent = `✦ ${countBits(state.beaconMask)}/${level.beacons.length}`;
   $('beaconChip').style.display = level.beacons.length ? '' : 'none';
@@ -136,6 +156,28 @@ function ring(gridX, gridY, z, color) {
   anim.rings.push({ x: sx, y: sy, life: 0.75, maxLife: 0.75, color });
 }
 
+// A boot plants: sound, a puff of harbour dust (or spray off a plank),
+// and the plank itself dips and springs back under the weight.
+function footfall(event, { quiet = false } = {}) {
+  const tx = Math.round(event.x), ty = Math.round(event.y);
+  const tile = level.tiles[ty]?.[tx];
+  const onPlank = tile === 'p' || tile === 'f';
+  const now = performance.now() / 1000;
+  if (!quiet || now - anim.lastFootfallAt > 0.1) {
+    sfx.step(onPlank, event.intensity ?? 0.7, event.side ?? 1);
+    anim.lastFootfallAt = now;
+  }
+  if (progress.reduce) return;
+  if (onPlank) {
+    const key = tx + ',' + ty;
+    if (!anim.plankDip.has(key)) anim.plankDip.set(key, createSpring(0));
+    impulseSpring(anim.plankDip.get(key), 2.6 * (event.intensity ?? 0.7));
+    burst(event.x, event.y, 8, 'rgba(190,225,245,0.85)', 5, 26);
+  } else {
+    burst(event.x, event.y, 10, 'rgba(205,215,220,0.55)', 4, 18);
+  }
+}
+
 // --- Actions ------------------------------------------------------------------
 function doAction(action) {
   if (screen !== 'play' || state.won) return;
@@ -145,9 +187,14 @@ function doAction(action) {
   if (!r) {
     sfx.bump();
     anim.trauma = Math.min(1, anim.trauma + 0.16);
-    const c = level.tiles[prev.y + (ACTIONS[action]?.[1] ?? 0)]?.[prev.x + (ACTIONS[action]?.[0] ?? 0)];
-    if (c === 'p' || c === 'f') toast('Sunk in the fog — wait for the beam · 等光来');
-    else if (c === 'g' || c === 'G') toast('Tide gate shut — it opens on the other angle · 潮汐门未开');
+    const tx = prev.x + (ACTIONS[action]?.[0] ?? 0);
+    const ty = prev.y + (ACTIONS[action]?.[1] ?? 0);
+    const c = level.tiles[ty]?.[tx];
+    if (tx === level.exit[0] && ty === level.exit[1] && !shardsDone(prev)) {
+      sfx.locked();
+      toast('Locked — collect every lens shard first');
+    } else if (c === 'p' || c === 'f') toast('Sunk in the fog — wait for the beam');
+    else if (c === 'g' || c === 'G') { sfx.gate(); toast('Tide gate shut — it opens on the other angle'); }
     return;
   }
   undoStack.push(prev);
@@ -155,13 +202,15 @@ function doAction(action) {
   state = r.state;
   timerRunning = true;
   hintDir = null;
-  // Keeper tween from wherever it is rendered now.
-  anim.keeperFrom = [...anim.keeperPos];
-  anim.keeperTo = [state.x, state.y];
-  anim.keeperT = 0;
-  anim.keeperDur = r.events.some((e) => e.type === 'caught') ? 0.62 : 0.24;
+  // Retarget the walk spring from wherever the keeper is rendered now;
+  // velocity carries over, so chained steps never stall or jerk. Being
+  // caught sends him hurrying home on a softer spring.
+  const caught = r.events.some((e) => e.type === 'caught');
   const [dx, dy] = ACTIONS[action];
-  if (dx - dy !== 0) anim.face = dx - dy > 0 ? 1 : -1;
+  retargetMotion(anim.keeperMotion, state.x, state.y, {
+    face: dx - dy !== 0 ? dx - dy : null,
+    omega: caught ? 7.5 : 14,
+  });
   // Beam sweeps one index forward, monotonically.
   anim.beamFrom = anim.beamFloat;
   anim.beamTo = Math.floor(anim.beamFloat) + 1;
@@ -169,20 +218,42 @@ function doAction(action) {
   anim.beamT = 0;
   const beast = beastAt(level, state.steps);
   if (beast) {
-    anim.beastFrom = anim.beastPos ? [...anim.beastPos] : [...beast];
-    anim.beastTo = [...beast];
-    anim.beastT = 0;
+    if (!anim.beastMotion) anim.beastMotion = createMotion(beast[0], beast[1], { omega: 9.5, zeta: 1.05 });
+    retargetMotion(anim.beastMotion, beast[0], beast[1]);
   }
-  const tileHere = level.tiles[state.y][state.x];
-  if (action === 'wait') sfx.wait(); else sfx.step(tileHere === 'p' || tileHere === 'f');
+  // Footstep sounds come from the gait itself when a boot plants
+  // (see footfall), not from the key press.
+  if (action === 'wait') sfx.wait();
   sfx.beamTurn();
+  // Planks rising/sinking and gates flipping as the beam sweeps.
+  let rose = 0, sank = 0, gatesFlipped = 0;
+  for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
+    const c = level.tiles[y][x];
+    if (c === 'p' || c === 'f') {
+      const was = isLit(level, x, y, prev.a), now = isLit(level, x, y, state.a);
+      if (!was && now) rose++; else if (was && !now) sank++;
+    } else if (c === 'g' || c === 'G') gatesFlipped++;
+  }
+  if (rose > 0) sfx.plankRise();
+  if (sank > 0) sfx.plankSink();
+  if (gatesFlipped > 0) sfx.gate();
+  // Beast on the move; danger sting when it closes in.
+  const beastNow = beastAt(level, state.steps);
+  if (beastNow) {
+    sfx.beastMove();
+    const dist = Math.abs(beastNow[0] - state.x) + Math.abs(beastNow[1] - state.y);
+    if (dist <= 2 && performance.now() > dangerCooldownUntil) {
+      sfx.danger();
+      dangerCooldownUntil = performance.now() + 2600;
+    }
+  }
   for (const e of r.events) {
     if (e.type === 'shard') {
       sfx.shard();
       burst(e.x, e.y, 30, '#7de8ff', 20, 54);
       ring(e.x, e.y, 12, '#7de8ff');
       const left = level.shards.length - countBits(state.shardMask);
-      if (left === 0) { toast('All shards! The lighthouse door is open · 门已开'); sfx.unlockDoor(); }
+      if (left === 0) { toast('All shards! The lighthouse door is open'); sfx.unlockDoor(); }
       else toast(`Lens shard ◆ ${countBits(state.shardMask)}/${level.shards.length}`);
     } else if (e.type === 'beacon') {
       sfx.beacon();
@@ -193,7 +264,7 @@ function doAction(action) {
       sfx.caught();
       anim.trauma = Math.min(1, anim.trauma + 0.65);
       burst(e.x, e.y, 24, '#ff5d47', 22, 60);
-      toast('The fog beast caught you! Back to the start · 被雾兽抓住了');
+      toast('The fog beast caught you! Back to the start');
     } else if (e.type === 'win') {
       onWin();
     }
@@ -206,9 +277,12 @@ function doUndo() {
   state = undoStack.pop();
   sfx.undo();
   hintDir = null;
-  anim.keeperFrom = [...anim.keeperPos];
-  anim.keeperTo = [state.x, state.y];
-  anim.keeperT = 0; anim.keeperDur = 0.2;
+  const backDx = state.x - anim.keeperMotion.x;
+  const backDy = state.y - anim.keeperMotion.y;
+  retargetMotion(anim.keeperMotion, state.x, state.y, {
+    face: Math.abs(backDx - backDy) > 0.05 ? backDx - backDy : null,
+    omega: 15,
+  });
   anim.beamFrom = anim.beamFloat;
   // Tween beam back to the restored angle (nearest equivalent).
   let target = state.a;
@@ -216,7 +290,10 @@ function doUndo() {
   while (target < anim.beamFloat - 4) target += 8;
   anim.beamTo = target; anim.beamT = 0;
   const beast = beastAt(level, state.steps);
-  if (beast) { anim.beastFrom = anim.beastPos ? [...anim.beastPos] : [...beast]; anim.beastTo = [...beast]; anim.beastT = 0; }
+  if (beast) {
+    if (!anim.beastMotion) anim.beastMotion = createMotion(beast[0], beast[1], { omega: 9.5, zeta: 1.05 });
+    retargetMotion(anim.beastMotion, beast[0], beast[1]);
+  }
   updateHud();
 }
 
@@ -224,7 +301,7 @@ function doHint() {
   if (screen !== 'play' || state.won) return;
   sfx.click();
   const h = hint(state);
-  if (!h) { toast('No route from here — undo or restart · 无路可走'); return; }
+  if (!h) { toast('No route from here — undo or restart'); return; }
   hintDir = ACTIONS[h];
   hintUntil = performance.now() + 2600;
   const label = { N: 'Step north ↑', S: 'Step south ↓', E: 'Step east →', W: 'Step west ←', wait: 'Wait — let the beam turn ⏳' }[h];
@@ -233,6 +310,9 @@ function doHint() {
 
 function onWin() {
   timerRunning = false;
+  urgent = false; setUrgent(false);
+  document.body.classList.remove('urgent', 'urgent-reduce');
+  $('timerChip').classList.remove('urgent');
   $('toast').classList.remove('show');
   sfx.win();
   burst(level.exit[0], level.exit[1], 34, '#ffd98a', 42, 80);
@@ -248,8 +328,8 @@ function onWin() {
     if (!state.won) return;
     screen = 'win';
     $('winTitle').textContent = levelIndex >= 0
-      ? `${level.name} lit! · ${level.cn}点亮`
-      : `Endless #${endlessSeed} lit! · 无尽港湾点亮`;
+      ? `${level.name} lit!`
+      : `Endless #${endlessSeed} lit!`;
     $('winStars').innerHTML = [1, 2, 3].map((i) =>
       `<span class="${i <= stars ? '' : 'off'}">★</span>`).join('');
     $('winSteps').textContent = state.steps;
@@ -264,6 +344,19 @@ function onWin() {
   }, 950);
 }
 
+function onTimeout() {
+  if (screen !== 'play' || state.won) return;
+  screen = 'timeout';
+  timerRunning = false;
+  urgent = false; setUrgent(false);
+  document.body.classList.remove('urgent', 'urgent-reduce');
+  $('timerChip').classList.remove('urgent');
+  $('timer').textContent = '0:00';
+  sfx.timeout();
+  anim.trauma = Math.min(1, anim.trauma + 0.4);
+  $('timeoutOverlay').classList.remove('hidden');
+}
+
 // --- Menu ---------------------------------------------------------------------
 function buildMenu() {
   const grid = $('levelGrid');
@@ -276,8 +369,7 @@ function buildMenu() {
     btn.className = 'btn levelBtn';
     btn.innerHTML = `<span class="stars">${'★'.repeat(st)}<span class="off">${'★'.repeat(3 - st)}</span></span>
       <span class="num">LEVEL ${i + 1}</span>
-      <span class="nm">${lv.name}</span>
-      <span class="cn">${lv.cn}</span>`;
+      <span class="nm">${lv.name}</span>`;
     btn.addEventListener('click', () => { sfx.unlock(); sfx.click(); startLevel(i); });
     grid.appendChild(btn);
   });
@@ -295,6 +387,7 @@ function showMenu() {
   $('menuOverlay').classList.remove('hidden');
   $('pauseOverlay').classList.add('hidden');
   $('winOverlay').classList.add('hidden');
+  $('timeoutOverlay').classList.add('hidden');
 }
 
 // --- Beam dial (HUD) ----------------------------------------------------------
@@ -343,33 +436,50 @@ function drawDial() {
 }
 
 // --- Animation loop -----------------------------------------------------------
-const easeOut = (t) => 1 - Math.pow(1 - t, 3);
 const easeInOut = (t) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 let lastNow = performance.now();
 let simTime = 0;
 
 function update(dt) {
+  if (anim.frozen) return; // screenshot staging holds a chosen pose
   simTime += dt;
   if (screen === 'play' && timerRunning && !state.won) {
     elapsed += dt;
-    $('timer').textContent = fmtTime(elapsed);
+    const ts = timeState(elapsed, parTime);
+    $('timer').textContent = fmtTime(Math.ceil(ts.remaining));
+    if (ts.urgent && !urgent) {
+      urgent = true;
+      setUrgent(true);
+      document.body.classList.add('urgent');
+      document.body.classList.toggle('urgent-reduce', !!progress.reduce);
+      $('timerChip').classList.add('urgent');
+      toast('The fog is closing in — hurry, keeper!');
+    }
+    if (ts.expired) onTimeout();
   }
-  const stepTween = (t, dur) => Math.min(1, t + dt / dur);
-  anim.keeperT = stepTween(anim.keeperT, anim.keeperDur);
-  const ke = easeOut(anim.keeperT);
-  anim.keeperPos = [
-    anim.keeperFrom[0] + (anim.keeperTo[0] - anim.keeperFrom[0]) * ke,
-    anim.keeperFrom[1] + (anim.keeperTo[1] - anim.keeperFrom[1]) * ke,
-  ];
-  if (anim.beastTo) {
-    anim.beastT = stepTween(anim.beastT, 0.3);
-    const be = easeInOut(anim.beastT);
-    anim.beastPos = [
-      anim.beastFrom[0] + (anim.beastTo[0] - anim.beastFrom[0]) * be,
-      anim.beastFrom[1] + (anim.beastTo[1] - anim.beastFrom[1]) * be,
-    ];
+  // Keeper walk spring + gait amplitude that swells as he gets going and
+  // settles as he stops, so the first and last steps blend into idle.
+  const keeperEvents = advanceMotion(anim.keeperMotion, dt, { reduce: !!progress.reduce });
+  anim.keeperPos = [anim.keeperMotion.x, anim.keeperMotion.y];
+  const speed = motionSpeed(anim.keeperMotion);
+  const ampTarget = clamp(speed / 3.4, 0, 1);
+  const ampRate = ampTarget > anim.gaitAmp ? 7.5 : 4.6;
+  anim.gaitAmp += (ampTarget - anim.gaitAmp) * Math.min(1, dt * ampRate);
+  if (screen === 'play') {
+    for (const e of keeperEvents) {
+      if (e.type === 'footfall') footfall(e);
+      else if (e.type === 'landed') footfall(e, { quiet: true });
+    }
   }
-  anim.beamT = stepTween(anim.beamT, 0.5);
+  if (anim.beastMotion) {
+    advanceMotion(anim.beastMotion, dt, { reduce: !!progress.reduce });
+    anim.beastPos = [anim.beastMotion.x, anim.beastMotion.y];
+  }
+  for (const [key, spring] of anim.plankDip) {
+    advanceSpring(spring, dt);
+    if (spring.value === 0 && spring.vel === 0) anim.plankDip.delete(key);
+  }
+  anim.beamT = Math.min(1, anim.beamT + dt / 0.5);
   anim.beamFloat = anim.beamFrom + (anim.beamTo - anim.beamFrom) * easeInOut(anim.beamT);
   // Planks rise/sink, gates slide.
   const rate = progress.reduce ? 14 : 3.4;
@@ -403,12 +513,12 @@ function draw() {
   renderer.draw({
     level, state, time: simTime,
     beamFloat: anim.beamFloat,
-    keeperPos: anim.keeperPos, keeperFace: anim.face,
-    moving: anim.keeperT < 1,
-    beastPos: anim.beastPos,
-    raise: anim.raise, gateOpen: anim.gateOpen,
+    keeperPos: anim.keeperPos,
+    keeperMotion: anim.keeperMotion, gaitAmp: anim.gaitAmp,
+    beastPos: anim.beastPos, beastMotion: anim.beastMotion,
+    raise: anim.raise, gateOpen: anim.gateOpen, plankDip: anim.plankDip,
     particles: anim.particles, rings: anim.rings,
-    hintDir, reduce: !!progress.reduce, shake,
+    hintDir, reduce: !!progress.reduce, shake, urgent,
   });
   drawDial();
 }
@@ -489,7 +599,7 @@ canvas.addEventListener('pointerup', (e) => {
       if (step(state, action)) { doAction(action); return; }
       void ax; void ay;
     }
-    toast('No footing that way — the beam decides · 光束决定道路');
+    toast('No footing that way — the beam decides');
   }
 });
 
@@ -504,6 +614,8 @@ $('btnResume').addEventListener('click', togglePause);
 $('btnPauseRestart').addEventListener('click', () => startLevel(levelIndex, endlessSeed));
 $('btnPauseMenu').addEventListener('click', showMenu);
 $('btnWinMenu').addEventListener('click', showMenu);
+$('btnRetry').addEventListener('click', () => { sfx.click(); startLevel(levelIndex, endlessSeed); });
+$('btnTimeoutMenu').addEventListener('click', showMenu);
 $('btnReplay').addEventListener('click', () => startLevel(levelIndex, endlessSeed));
 $('btnNext').addEventListener('click', () => {
   sfx.click();
@@ -523,22 +635,34 @@ $('btnRandomSeed').addEventListener('click', () => {
   startLevel(-1, seed);
 });
 function syncToggles() {
-  $('btnSound').textContent = isMuted() ? '🔇' : '🔊';
+  $('btnMusic').textContent = isMusicOn() ? '🎵' : '🔇';
+  $('btnMusic').title = isMusicOn() ? 'Music on — click to mute music' : 'Music off — click to play music';
+  $('btnSound').textContent = isSfxOn() ? '🔊' : '🔇';
+  $('btnSound').title = isSfxOn() ? 'Sound effects on — click to mute' : 'Sound effects off — click to unmute';
   $('btnMotion').textContent = progress.reduce ? '🍃' : '🌊';
   $('btnMotion').title = progress.reduce ? 'Motion reduced — click for full motion' : 'Reduce motion';
 }
-$('btnSound').addEventListener('click', () => {
-  setMuted(!isMuted());
-  progress.muted = isMuted();
+$('btnMusic').addEventListener('click', () => {
+  setMusicOn(!isMusicOn());
+  progress.musicMuted = !isMusicOn();
   saveProgress(); syncToggles();
-  if (!isMuted()) { sfx.unlock(); sfx.click(); }
+  if (isMusicOn()) sfx.unlock();
+});
+$('btnSound').addEventListener('click', () => {
+  setSfxOn(!isSfxOn());
+  progress.muted = !isSfxOn();
+  saveProgress(); syncToggles();
+  if (isSfxOn()) { sfx.unlock(); sfx.click(); }
 });
 $('btnMotion').addEventListener('click', () => {
   progress.reduce = !progress.reduce;
   saveProgress(); syncToggles();
-  toast(progress.reduce ? 'Reduced motion on · 减少动效' : 'Full motion on · 完整动效');
+  toast(progress.reduce ? 'Reduced motion on' : 'Full motion on');
+  document.body.classList.toggle('urgent-reduce', urgent && !!progress.reduce);
 });
 window.addEventListener('resize', () => renderer.resize());
+window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+window.addEventListener('keydown', () => sfx.unlock(), { once: true });
 
 // --- Screenshot / deep-link modes ---------------------------------------------
 // ?shot=cover|levels|dual|endless&seed=N stages a mid-game harbour so the
@@ -579,28 +703,47 @@ function stageShot(kind, seed) {
       undoStack.push(state);
       state = r.state;
     }
-    elapsed = 47 + bestN * 3;
+    elapsed = Math.min(parTime * 0.45, 30 + bestN * 2);
     timerRunning = true;
     resetAnim();
-    // Reveal a generous map for the shot: explored around the route.
-    for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
-      if (Math.abs(x - state.x) + Math.abs(y - state.y) <= 8) state.explored.add(x + ',' + y);
-    }
+    // Minimap stays honest: only tiles actually explored on the route so
+    // far are lit, so screenshots show it filling in as you walk.
     updateHud();
+    return sol.actions[bestN] ?? null;
+  };
+  // Take the next real step along the solution and freeze mid-stride, so
+  // the cover shot shows the keeper actually walking: legs split, lantern
+  // swinging, body risen between footfalls.
+  const stageWalk = (nextAction) => {
+    if (!nextAction || nextAction === 'wait') return;
+    doAction(nextAction);
+    anim.gaitAmp = 0.95; // as if mid-route, already in full stride
+    for (let i = 0; i < 8; i++) update(1 / 60); // ~0.13s into the stride
+    anim.frozen = true;
   };
   if (kind === 'cover') {
     startLevel(7); // Beast and Bridge: planks, beast, shards, big harbour
-    playPrefix(0.42);
+    stageWalk(playPrefix(0.42));
   } else if (kind === 'dual') {
     startLevel(8); // Twin Lights
     playPrefix(0.45);
   } else if (kind === 'endless') {
     startLevel(-1, seed || 7);
     playPrefix(0.4);
+  } else if (kind === 'urgent') {
+    startLevel(11); // Keeper's Night in the final 10% of the tide clock
+    playPrefix(0.5);
+    elapsed = parTime * 0.94;
+    urgent = true;
+    document.body.classList.add('urgent');
+    $('timerChip').classList.add('urgent');
+    updateHud();
+  } else if (kind === 'crossed') {
+    startLevel(9); // Crossed Beams: twin beams + tide gates + fog planks
+    playPrefix(0.45);
   } else if (kind === 'levels') {
     startLevel(8);
     playPrefix(0.3);
-    // A believable progress board for the menu shot.
     progress.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 2, 7: 1 };
     showMenu();
   }
@@ -632,7 +775,8 @@ window.render_game_to_text = () => JSON.stringify({
   shards: [countBits(state.shardMask), level.shards.length],
   beacons: [countBits(state.beaconMask), level.beacons.length],
   beast: beastAt(level, state.steps),
-  won: state.won, time: Math.round(elapsed),
+  won: state.won, time: Math.round(elapsed), parTime,
+  timeLeft: Math.round(timeState(elapsed, parTime).remaining), urgent,
   note: 'grid x east, y south; beam index 0=E clockwise, +1 per action',
 });
 window.advanceTime = (ms) => {

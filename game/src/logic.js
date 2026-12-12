@@ -36,7 +36,7 @@ function angleDiff(x, y) {
 
 export const LEVELS = [
   {
-    name: 'First Light', cn: '初光',
+    name: 'First Light',
     tip: 'Every step turns the beam 45°. Planks rise only in the light — wait (Space) for your moment.',
     beam0: 4, range: 11,
     grid: [
@@ -49,7 +49,7 @@ export const LEVELS = [
     shards: [[7, 1]], beacons: [[6, 3]],
   },
   {
-    name: 'The Causeway', cn: '长堤',
+    name: 'The Causeway',
     tip: 'A long plank causeway. The beam sweeps — ride the light, and mind the shard on the far pier.',
     beam0: 6, range: 12,
     grid: [
@@ -63,7 +63,7 @@ export const LEVELS = [
     shards: [[9, 1]], beacons: [[4, 2], [9, 3]],
   },
   {
-    name: 'Tide Gate', cn: '潮汐门',
+    name: 'Tide Gate',
     tip: 'Tide gates (teal) open only on even beam angles. Watch the dial under the lighthouse.',
     beam0: 0, range: 12,
     grid: [
@@ -77,7 +77,7 @@ export const LEVELS = [
     shards: [[9, 1]], beacons: [[7, 3]],
   },
   {
-    name: 'Two Gates, Two Tides', cn: '双门',
+    name: 'Two Gates, Two Tides',
     tip: 'Teal gates open on even angles, amber gates on odd. They are never open together — plan the wait.',
     beam0: 2, range: 13,
     grid: [
@@ -91,7 +91,7 @@ export const LEVELS = [
     shards: [[8, 1]], beacons: [[8, 4]],
   },
   {
-    name: 'The Fog Road', cn: '雾中路',
+    name: 'The Fog Road',
     tip: 'Some planks hide in the fog and only exist while the beam touches them. Trust the sweep.',
     beam0: 5, range: 12,
     grid: [
@@ -105,7 +105,7 @@ export const LEVELS = [
     shards: [[9, 1]], beacons: [[6, 2]],
   },
   {
-    name: 'Lantern Row', cn: '航标行',
+    name: 'Lantern Row',
     tip: 'Light every harbour beacon (amber lanterns) for the third star. Shards open the door.',
     beam0: 4, range: 13,
     grid: [
@@ -119,7 +119,7 @@ export const LEVELS = [
     shards: [[11, 1], [6, 3]], beacons: [[7, 1], [9, 2], [7, 4]],
   },
   {
-    name: 'Something in the Fog', cn: '雾兽',
+    name: 'Something in the Fog',
     tip: 'A fog beast patrols the pier, one tile per your step. If it catches you, you wake at the start.',
     beam0: 4, range: 12,
     grid: [
@@ -134,7 +134,7 @@ export const LEVELS = [
     beast: { path: [[8, 1], [8, 2], [8, 3], [8, 4], [9, 4], [10, 4]] },
   },
   {
-    name: 'Beast and Bridge', cn: '兽与桥',
+    name: 'Beast and Bridge',
     tip: 'Time the bridge and the beast together. Waiting turns the beam — and moves the beast.',
     beam0: 4, range: 13,
     grid: [
@@ -149,7 +149,7 @@ export const LEVELS = [
     beast: { path: [[10, 1], [10, 2], [10, 3], [10, 4], [11, 4], [12, 4]] },
   },
   {
-    name: 'Twin Lights', cn: '双塔',
+    name: 'Twin Lights',
     tip: 'A second lighthouse answers the first, its beam always opposite. Two sweeps, twice the road.',
     beam0: 3, range: 9,
     grid: [
@@ -165,7 +165,7 @@ export const LEVELS = [
     shards: [[10, 2]], beacons: [[7, 1], [7, 5]],
   },
   {
-    name: 'Crossed Beams', cn: '光束交错',
+    name: 'Crossed Beams',
     tip: 'Twin beams, tide gates, fog planks. Read the harbour like a clock.',
     beam0: 6, range: 9,
     grid: [
@@ -181,7 +181,7 @@ export const LEVELS = [
     shards: [[11, 1], [7, 3]], beacons: [[9, 2], [7, 6]],
   },
   {
-    name: 'The Long Channel', cn: '长水道',
+    name: 'The Long Channel',
     tip: 'Three shards across the channel, and the beast knows the far pier well.',
     beam0: 2, range: 14,
     grid: [
@@ -198,7 +198,7 @@ export const LEVELS = [
     beast: { path: [[12, 2], [12, 3], [12, 4], [12, 5], [13, 5], [14, 5]] },
   },
   {
-    name: "Keeper's Night", cn: '守塔人之夜',
+    name: "Keeper's Night",
     tip: 'Everything the fog has taught you, in one night. Bring the light home.',
     beam0: 6, range: 10,
     grid: [
@@ -373,6 +373,26 @@ export function starsFor(s, optimal) {
   return stars;
 }
 
+// --- Par-time tide clock ------------------------------------------------------
+// Generous countdown derived from the BFS-optimal route (~5s of thinking per
+// optimal step, floored at 90s). Stars still come from steps/beacons/hits;
+// the clock only adds pressure: the final 10% is the urgent window, and at
+// zero the fog closes in (a soft fail — retry keeps all progress).
+export function parTimeFor(optimal) {
+  if (!optimal || optimal <= 0) return 120;
+  return Math.min(300, Math.max(90, Math.round(optimal * 5)));
+}
+
+export function timeState(elapsed, par) {
+  const remaining = Math.max(0, par - elapsed);
+  const fraction = par > 0 ? remaining / par : 0;
+  return {
+    par, remaining, fraction,
+    urgent: remaining > 0 && fraction <= 0.10,
+    expired: remaining <= 0,
+  };
+}
+
 // --- Solver (state-space BFS) ------------------------------------------------
 // State: position × beam angle × shard mask × beast phase. Returns the
 // optimal step count and, when asked, the full action list from `from`.
@@ -497,7 +517,7 @@ function genCandidate(rand) {
     if (c) beacons.push(c);
   }
   return {
-    name: 'Endless Harbour', cn: '无尽港湾',
+    name: 'Endless Harbour',
     tip: 'A seeded harbour: same seed, same fog. Collect the shards, reach the door.',
     beam0: Math.floor(rand() * 8), range: 15,
     grid: g.map((r) => r.join('')), shards, beacons,
