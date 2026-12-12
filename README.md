@@ -1,4 +1,4 @@
-# 雾港灯塔：潮汐迷宫 · Fog Harbor Lighthouse: Tidal Maze
+# Fog Harbor Lighthouse: Tidal Maze
 
 [![bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/xiaoxi68ui/makefun-fogharbor-maze/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
@@ -24,8 +24,10 @@ rotates the lighthouse beam by 45°.**
 
 Collect every **lens shard ◆** to unlock the lighthouse door, light the
 harbour **beacons ✦** for the third star, and reach the exit. The minimap
-fills in as you explore; every run is timed and step-counted against a
-BFS-computed optimal route.
+fills in as you explore; every run is step-counted against a BFS-computed
+optimal route and raced against a generous **tide clock** (par time from
+the optimal route) — in the final 10% the harbour turns urgent: pulsing
+edges, a ticking heartbeat in the music, and fog closing in at zero.
 
 ## Content
 
@@ -37,8 +39,11 @@ BFS-computed optimal route.
   powers the hint button, with an optimal length worth playing.
 - **Three stars** per level: finish, finish near-optimally, light all
   beacons without being caught.
-- Undo, restart, BFS hint arrow, pause, reduce-motion toggle, procedural
-  WebAudio harbour sounds (waves, creaks, chimes, foghorn) — no audio files.
+- Undo, restart, BFS hint arrow, pause, reduce-motion toggle, and a fully
+  procedural WebAudio score: layered pad chords, bass, pentatonic plucks,
+  waves and a distant lighthouse bell, plus synthesized SFX for steps,
+  planks, gates, shards, beacons, the beast, victory and timeout.
+  Music and SFX mute independently; no audio files, no external assets.
 - Keyboard (arrows/WASD, Space to wait, Z undo, R restart, H hint),
   mouse (click a tile), and touch (swipe / tap) all play.
 
@@ -56,7 +61,8 @@ to this entry; there are no external assets.
 | `game/index.html` | Page shell: HUD, menus, win/pause overlays |
 | `game/src/logic.js` | Rules, 12 levels, state-space BFS solver, seeded generator (shared by browser + tests) |
 | `game/src/render.js` | Isometric canvas renderer |
-| `game/src/main.js` | Screens, input, animation, progress, screenshot staging (`?shot=cover\|levels\|dual\|endless`) |
+| `game/src/anim.js` | Walk springs and gait posing: velocity-preserving steps, footfalls, lantern/hat/coat secondary motion (shared by browser + tests) |
+| `game/src/main.js` | Screens, input, animation, progress, screenshot staging (`?shot=cover\|crossed\|dual\|urgent\|endless`) |
 | `game/src/audio.js` | Procedural WebAudio sounds |
 | `tests/run.mjs` | Automated tests: every level BFS-solved and replayed, mechanics, 60-seed generator sweep |
 | `main.ts` | make.fun entry program: copies `game/` + `screenshots/` to the output dir, writes `dossier.json` |
