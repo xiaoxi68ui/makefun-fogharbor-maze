@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>雾港灯塔：潮汐迷宫 · Fog Harbor Lighthouse: Tidal Maze</title>
+<meta name="description" content="Every step turns the lighthouse beam 45°. Planks rise in the light, fog roads hide, tide gates alternate. A maze you steer by turning the light.">
+<style>
+  :root{
+    --ink:#eaf4fb; --dim:#a9c4d6; --panel:rgba(8,26,39,.88); --panel2:rgba(13,42,61,.92);
+    --line:rgba(150,200,228,.35); --gold:#ffd98a; --teal:#2dd4bf; --amber:#f5a623; --cyan:#7de8ff;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%; overflow:hidden; background:#081826; color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent;}
+  #stage{position:fixed; inset:0;}
+  #game{position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:pointer;}
+
+  /* ---------- HUD ---------- */
+  #hud{position:absolute; top:0; left:0; right:0; display:flex; align-items:center; gap:7px;
+    padding:7px 10px; background:linear-gradient(180deg,rgba(5,18,28,.92),rgba(5,18,28,.55) 78%,transparent);
+    pointer-events:none; z-index:5;}
+  #hud .brand{font-weight:800; letter-spacing:.02em; font-size:14px; white-space:nowrap;}
+  #hud .brand small{display:block; font-weight:600; font-size:9.5px; color:var(--dim); letter-spacing:.06em;}
+  @media (max-width:1520px){ #hud .brand{display:none;} }
+  .chip{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:4px 8px;
+    font-size:12.5px; font-weight:700; white-space:nowrap; pointer-events:auto;}
+  .chip small{display:block; font-size:9px; font-weight:700; letter-spacing:.1em; color:var(--dim);}
+  .chip .gold{color:var(--gold);} .chip .cyan{color:var(--cyan);}
+  #beamDialWrap{display:flex; align-items:center; gap:7px;}
+  #beamDial{width:40px; height:40px;}
+  .spacer{flex:1;}
+  .btn{pointer-events:auto; appearance:none; border:1px solid var(--line); background:var(--panel2);
+    color:var(--ink); border-radius:10px; padding:7px 10px; font-size:12.5px; font-weight:700;
+    cursor:pointer; transition:transform .08s, background .15s, border-color .15s; white-space:nowrap;}
+  .btn:hover{background:#17425e; border-color:rgba(170,220,250,.7);}
+  .btn:active{transform:translateY(1px) scale(.98);}
+  .btn.primary{background:linear-gradient(180deg,#d99a35,#b57a24); border-color:#f0c06a; color:#1c1206;}
+  .btn.primary:hover{background:linear-gradient(180deg,#e8aa45,#c9862f);}
+  .btn:disabled{opacity:.45; cursor:default; transform:none;}
+  .btn.icon{padding:8px 10px; min-width:40px;}
+
+  #tipbar{position:absolute; left:0; right:0; bottom:0; z-index:5; pointer-events:none;
+    display:flex; justify-content:center; padding:10px 14px;
+    background:linear-gradient(0deg,rgba(5,18,28,.9),rgba(5,18,28,.45) 75%,transparent);}
+  #tip{max-width:880px; text-align:center; font-size:14px; line-height:1.45; color:#dceef9;
+    text-shadow:0 1px 6px rgba(0,0,0,.7);}
+  #tip b{color:var(--gold);}
+  #controlsHint{position:absolute; right:14px; bottom:44px; z-index:5; font-size:11.5px; color:var(--dim);
+    text-align:right; line-height:1.7; pointer-events:none; text-shadow:0 1px 5px rgba(0,0,0,.8);}
+  kbd{background:rgba(20,50,70,.9); border:1px solid var(--line); border-bottom-width:2px;
+    border-radius:5px; padding:0 5px; font-family:inherit; font-size:11px; color:var(--ink);}
+
+  /* ---------- Overlays ---------- */
+  .overlay{position:absolute; inset:0; z-index:10; display:flex; align-items:center; justify-content:center;
+    background:rgba(4,14,22,.55); backdrop-filter:blur(3px); padding:16px;}
+  .overlay.hidden{display:none;}
+  .card{background:linear-gradient(180deg,rgba(14,44,64,.97),rgba(8,28,42,.97));
+    border:1px solid rgba(160,210,240,.45); border-radius:18px; padding:20px 28px;
+    max-width:760px; width:100%; max-height:94vh; overflow:auto;
+    box-shadow:0 24px 70px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08);}
+  .card h1{font-size:34px; letter-spacing:.04em; text-align:center;}
+  .card h2{font-size:15px; font-weight:700; letter-spacing:.22em; color:var(--gold);
+    text-align:center; margin:4px 0 10px; text-transform:uppercase;}
+  .card .lede{text-align:center; color:#cfe6f4; font-size:14.5px; line-height:1.6; margin-bottom:16px;}
+  .card .lede b{color:var(--gold);}
+  .sectionTitle{font-size:11px; font-weight:800; letter-spacing:.18em; color:var(--dim);
+    margin:16px 0 8px; text-transform:uppercase;}
+  #levelGrid{display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:9px;}
+  .levelBtn{text-align:left; padding:10px 12px; border-radius:12px; line-height:1.35;}
+  .levelBtn .num{font-size:10.5px; letter-spacing:.14em; color:var(--dim); font-weight:800;}
+  .levelBtn .nm{font-size:14.5px; font-weight:800; display:block;}
+  .levelBtn .cn{font-size:12px; color:var(--dim); font-weight:600;}
+  .levelBtn .stars{color:var(--gold); font-size:13px; letter-spacing:2px; float:right;}
+  .levelBtn .stars .off{color:rgba(170,200,220,.35);}
+  .row{display:flex; gap:9px; align-items:center; flex-wrap:wrap;}
+  .row.center{justify-content:center;}
+  input[type=number]{background:rgba(6,22,34,.9); border:1px solid var(--line); color:var(--ink);
+    border-radius:10px; padding:8px 10px; font-size:14px; font-weight:700; width:130px;}
+  .howto{display:grid; grid-template-columns:1fr 1fr; gap:7px 20px; font-size:13px; line-height:1.55; color:#cfe6f4;}
+  .howto b{color:var(--ink);}
+  .dot{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:7px; vertical-align:-1px;}
+  #winStars{text-align:center; font-size:52px; letter-spacing:14px; color:var(--gold);
+    text-shadow:0 4px 24px rgba(255,190,80,.45); margin:6px 0 2px;}
+  #winStars .off{color:rgba(170,200,220,.3); text-shadow:none;}
+  .statGrid{display:flex; gap:10px; justify-content:center; margin:14px 0 18px; flex-wrap:wrap;}
+  .stat{background:rgba(6,22,34,.7); border:1px solid var(--line); border-radius:12px;
+    padding:10px 18px; text-align:center; min-width:104px;}
+  .stat .v{font-size:22px; font-weight:800;}
+  .stat .k{font-size:10px; letter-spacing:.14em; color:var(--dim); font-weight:800; margin-top:2px;}
+  #toast{position:absolute; left:50%; top:76px; transform:translateX(-50%) translateY(-8px); z-index:9;
+    background:var(--panel2); border:1px solid rgba(160,210,240,.55); border-radius:12px;
+    padding:9px 18px; font-size:14.5px; font-weight:700; opacity:0; pointer-events:none;
+    transition:opacity .25s, transform .25s; white-space:nowrap; max-width:94vw;}
+  #toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
+  @media (max-width:900px){
+    #hud .brand{display:none;} #levelChip{min-width:0;} #controlsHint{display:none;}
+    .card h1{font-size:26px;} .howto{grid-template-columns:1fr;}
+    .chip{padding:4px 7px; font-size:12px;} .btn{padding:7px 9px; font-size:12.5px;}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div class="brand">雾港灯塔<small>FOG HARBOR LIGHTHOUSE</small></div>
+    <div class="chip" id="levelChip"><small>LEVEL · 关卡</small><span id="levelName">—</span></div>
+    <div class="chip"><small>STEPS / BEST · 步数</small><span id="steps" class="gold">0</span> <span style="color:var(--dim)">/</span> <span id="optimal">–</span></div>
+    <div class="chip"><small>TIME · 时间</small><span id="timer">0:00</span></div>
+    <div class="chip"><small>SHARDS · 碎片</small><span id="shards" class="cyan">◆ 0/0</span></div>
+    <div class="chip" id="beaconChip"><small>BEACONS · 航标</small><span id="beacons">✦ 0/0</span></div>
+    <div class="chip" id="beamDialWrap"><canvas id="beamDial" width="80" height="80"></canvas>
+      <span><small>BEAM · 光束</small><span id="beamLabel">E</span></span></div>
+    <div class="spacer"></div>
+    <button class="btn" id="btnHint" title="Show the next step of an optimal route (H)">💡 Hint</button>
+    <button class="btn" id="btnUndo" title="Undo (Z)">↩ Undo</button>
+    <button class="btn" id="btnWait" title="Wait one turn — the beam still turns (Space)">⏳ Wait</button>
+    <button class="btn" id="btnRestart" title="Restart level (R)">⟳ Restart</button>
+    <button class="btn icon" id="btnSound" title="Sound on/off">🔊</button>
+    <button class="btn icon" id="btnMotion" title="Reduce motion">🌊</button>
+    <button class="btn icon" id="btnPause" title="Pause (P / Esc)">⏸</button>
+    <button class="btn" id="btnMenu" title="Level menu">☰ Menu</button>
+  </div>
+
+  <div id="toast"></div>
+  <div id="controlsHint">
+    <kbd>←↑↓→</kbd>/<kbd>WASD</kbd> move · <kbd>Space</kbd> wait<br>
+    <kbd>Z</kbd> undo · <kbd>R</kbd> restart · <kbd>H</kbd> hint · click / swipe also work
+  </div>
+  <div id="tipbar"><div id="tip"></div></div>
+
+  <!-- Menu / level select -->
+  <div class="overlay" id="menuOverlay">
+    <div class="card">
+      <h1>雾港灯塔：潮汐迷宫</h1>
+      <h2>Fog Harbor Lighthouse · Tidal Maze</h2>
+      <p class="lede">You are the keeper. <b>Every step you take turns the lighthouse beam 45°</b> —
+        planks float up only where the light falls, fog roads exist only while lit,
+        and tide gates open on alternate angles. Collect the <b>lens shards ◆</b>,
+        light the beacons ✦, and reach the lighthouse door. Waiting is a move too.</p>
+      <div class="row center">
+        <button class="btn primary" id="btnContinue" style="font-size:16px; padding:11px 26px;">▶ Play</button>
+      </div>
+      <div class="sectionTitle">Harbour levels · 港湾关卡 <span id="totalStars" style="color:var(--gold)"></span></div>
+      <div id="levelGrid"></div>
+      <div class="sectionTitle">Endless harbour · 无尽模式 (seeded — same seed, same fog)</div>
+      <div class="row">
+        <input type="number" id="seedInput" value="2026" min="1" max="999999999">
+        <button class="btn" id="btnEndless">⚓ Sail this seed</button>
+        <button class="btn" id="btnRandomSeed">🎲 Random seed</button>
+        <span style="color:var(--dim); font-size:12.5px;">Every generated harbour is BFS-verified solvable.</span>
+      </div>
+      <div class="sectionTitle">How the harbour works · 玩法</div>
+      <div class="howto">
+        <div><span class="dot" style="background:#8a6844"></span><b>Floating planks</b> rise only in the beam. Sunk = water.</div>
+        <div><span class="dot" style="background:#7d6a52"></span><b>Fog planks</b> are invisible until the beam touches them.</div>
+        <div><span class="dot" style="background:#2dd4bf"></span><b>Teal tide gates</b> open on even beam angles; <b style="color:var(--amber)">amber</b> on odd.</div>
+        <div><span class="dot" style="background:#7de8ff"></span><b>Lens shards ◆</b> unlock the exit door. Pips above it track them.</div>
+        <div><span class="dot" style="background:#f5a623"></span><b>Beacons ✦</b> + a short route + no beast-catch = three stars.</div>
+        <div><span class="dot" style="background:#ff5d47"></span><b>Fog beast</b> patrols one tile per your step. Caught = back to start.</div>
+        <div><span class="dot" style="background:#9fe8d8"></span><b>Twin lighthouses</b> sweep in anti-phase — two roads at once.</div>
+        <div><b>Map</b> (top right) fills in as you explore. Runs are timed and counted.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause -->
+  <div class="overlay hidden" id="pauseOverlay">
+    <div class="card" style="max-width:440px;">
+      <h1 style="font-size:28px;">Paused · 暂停</h1>
+      <h2>The beam holds its breath</h2>
+      <div class="row center" style="margin-top:14px;">
+        <button class="btn primary" id="btnResume">▶ Resume</button>
+        <button class="btn" id="btnPauseRestart">⟳ Restart</button>
+        <button class="btn" id="btnPauseMenu">☰ Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Win -->
+  <div class="overlay hidden" id="winOverlay">
+    <div class="card" style="max-width:560px;">
+      <h1 style="font-size:30px;" id="winTitle">Harbour lit! · 港湾点亮</h1>
+      <div id="winStars">★★★</div>
+      <div class="statGrid">
+        <div class="stat"><div class="v" id="winSteps">0</div><div class="k">STEPS · 步数</div></div>
+        <div class="stat"><div class="v" id="winBest">–</div><div class="k">OPTIMAL · 最优</div></div>
+        <div class="stat"><div class="v" id="winTime">0:00</div><div class="k">TIME · 时间</div></div>
+        <div class="stat"><div class="v" id="winBeacons">0/0</div><div class="k">BEACONS · 航标</div></div>
+      </div>
+      <div class="row center">
+        <button class="btn primary" id="btnNext" style="font-size:15px; padding:10px 22px;">Next harbour →</button>
+        <button class="btn" id="btnReplay">⟳ Replay</button>
+        <button class="btn" id="btnWinMenu">☰ Menu</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
