@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>雾港灯塔：潮汐迷宫 · Fog Harbor Lighthouse: Tidal Maze</title>
+<title>Fog Harbor Lighthouse: Tidal Maze</title>
 <meta name="description" content="Every step turns the lighthouse beam 45°. Planks rise in the light, fog roads hide, tide gates alternate. A maze you steer by turning the light.">
 <style>
   :root{
@@ -12,42 +12,42 @@
   }
   *{box-sizing:border-box; margin:0; padding:0;}
   html,body{height:100%; overflow:hidden; background:#081826; color:var(--ink);
-    font-family:system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
     -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent;}
   #stage{position:fixed; inset:0;}
   #game{position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; cursor:pointer;}
 
   /* ---------- HUD ---------- */
-  #hud{position:absolute; top:0; left:0; right:0; display:flex; align-items:center; gap:7px;
-    padding:7px 10px; background:linear-gradient(180deg,rgba(5,18,28,.92),rgba(5,18,28,.55) 78%,transparent);
+  #hud{position:absolute; top:0; left:0; right:0; display:flex; align-items:center; gap:6px;
+    padding:6px 8px; background:linear-gradient(180deg,rgba(5,18,28,.92),rgba(5,18,28,.55) 78%,transparent);
     pointer-events:none; z-index:5;}
   #hud .brand{font-weight:800; letter-spacing:.02em; font-size:14px; white-space:nowrap;}
   #hud .brand small{display:block; font-weight:600; font-size:9.5px; color:var(--dim); letter-spacing:.06em;}
   @media (max-width:1520px){ #hud .brand{display:none;} }
-  .chip{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:4px 8px;
-    font-size:12.5px; font-weight:700; white-space:nowrap; pointer-events:auto;}
+  .chip{background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:3px 7px;
+    font-size:12px; font-weight:700; white-space:nowrap; pointer-events:auto;}
   .chip small{display:block; font-size:9px; font-weight:700; letter-spacing:.1em; color:var(--dim);}
   .chip .gold{color:var(--gold);} .chip .cyan{color:var(--cyan);}
-  #beamDialWrap{display:flex; align-items:center; gap:7px;}
-  #beamDial{width:40px; height:40px;}
+  #beamDialWrap{display:flex; align-items:center; gap:6px;}
+  #beamDial{width:34px; height:34px;}
   .spacer{flex:1;}
   .btn{pointer-events:auto; appearance:none; border:1px solid var(--line); background:var(--panel2);
-    color:var(--ink); border-radius:10px; padding:7px 10px; font-size:12.5px; font-weight:700;
+    color:var(--ink); border-radius:10px; padding:6px 9px; font-size:12px; font-weight:700;
     cursor:pointer; transition:transform .08s, background .15s, border-color .15s; white-space:nowrap;}
   .btn:hover{background:#17425e; border-color:rgba(170,220,250,.7);}
   .btn:active{transform:translateY(1px) scale(.98);}
   .btn.primary{background:linear-gradient(180deg,#d99a35,#b57a24); border-color:#f0c06a; color:#1c1206;}
   .btn.primary:hover{background:linear-gradient(180deg,#e8aa45,#c9862f);}
   .btn:disabled{opacity:.45; cursor:default; transform:none;}
-  .btn.icon{padding:8px 10px; min-width:40px;}
+  .btn.icon{padding:6px 8px; min-width:36px;}
 
   #tipbar{position:absolute; left:0; right:0; bottom:0; z-index:5; pointer-events:none;
-    display:flex; justify-content:center; padding:10px 14px;
+    display:flex; justify-content:center; padding:7px 12px;
     background:linear-gradient(0deg,rgba(5,18,28,.9),rgba(5,18,28,.45) 75%,transparent);}
-  #tip{max-width:880px; text-align:center; font-size:14px; line-height:1.45; color:#dceef9;
+  #tip{max-width:880px; text-align:center; font-size:13.5px; line-height:1.4; color:#dceef9;
     text-shadow:0 1px 6px rgba(0,0,0,.7);}
   #tip b{color:var(--gold);}
-  #controlsHint{position:absolute; right:14px; bottom:44px; z-index:5; font-size:11.5px; color:var(--dim);
+  #controlsHint{position:absolute; right:12px; bottom:38px; z-index:5; font-size:11px; color:var(--dim);
     text-align:right; line-height:1.7; pointer-events:none; text-shadow:0 1px 5px rgba(0,0,0,.8);}
   kbd{background:rgba(20,50,70,.9); border:1px solid var(--line); border-bottom-width:2px;
     border-radius:5px; padding:0 5px; font-family:inherit; font-size:11px; color:var(--ink);}
@@ -89,15 +89,37 @@
     padding:10px 18px; text-align:center; min-width:104px;}
   .stat .v{font-size:22px; font-weight:800;}
   .stat .k{font-size:10px; letter-spacing:.14em; color:var(--dim); font-weight:800; margin-top:2px;}
-  #toast{position:absolute; left:50%; top:76px; transform:translateX(-50%) translateY(-8px); z-index:9;
+  #toast{position:absolute; left:50%; top:66px; transform:translateX(-50%) translateY(-8px); z-index:9;
     background:var(--panel2); border:1px solid rgba(160,210,240,.55); border-radius:12px;
     padding:9px 18px; font-size:14.5px; font-weight:700; opacity:0; pointer-events:none;
     transition:opacity .25s, transform .25s; white-space:nowrap; max-width:94vw;}
   #toast.show{opacity:1; transform:translateX(-50%) translateY(0);}
+  /* Urgent tide clock: final 10% of par time */
+  #timerChip.urgent{border-color:rgba(255,110,90,.85); background:rgba(70,20,16,.92);}
+  #timerChip.urgent #timer{color:#ff9a86;}
+  body.urgent #timerChip{animation:timerPulse 1s ease-in-out infinite;}
+  @keyframes timerPulse{0%,100%{transform:scale(1);}50%{transform:scale(1.07);}}
+  body.urgent-reduce #timerChip{animation:none;}
+  #urgentVignette{position:absolute; inset:0; z-index:4; pointer-events:none; opacity:0;
+    background:radial-gradient(ellipse at center, transparent 52%, rgba(120,18,10,.55) 100%);
+    transition:opacity .6s;}
+  body.urgent #urgentVignette{opacity:1; animation:vignettePulse 1.6s ease-in-out infinite;}
+  body.urgent-reduce #urgentVignette{animation:none; opacity:.55;}
+  @keyframes vignettePulse{0%,100%{opacity:.55;}50%{opacity:1;}}
   @media (max-width:900px){
     #hud .brand{display:none;} #levelChip{min-width:0;} #controlsHint{display:none;}
     .card h1{font-size:26px;} .howto{grid-template-columns:1fr;}
     .chip{padding:4px 7px; font-size:12px;} .btn{padding:7px 9px; font-size:12.5px;}
+  }
+  @media (max-width:640px){
+    #hud{flex-wrap:wrap; gap:5px; padding:6px;}
+    #hud .spacer{display:none;}
+    #levelChip{max-width:104px; overflow:hidden; text-overflow:ellipsis;}
+    #beaconChip,#beamDialWrap{display:none;}
+    .chip{font-size:11.5px; padding:3px 6px;}
+    .btn{font-size:11.5px; padding:6px 7px;}
+    .btn.icon{min-width:32px; padding:6px;}
+    #tip{font-size:12.5px;}
   }
 </style>
 </head>
@@ -106,25 +128,27 @@
   <canvas id="game"></canvas>
 
   <div id="hud">
-    <div class="brand">雾港灯塔<small>FOG HARBOR LIGHTHOUSE</small></div>
-    <div class="chip" id="levelChip"><small>LEVEL · 关卡</small><span id="levelName">—</span></div>
-    <div class="chip"><small>STEPS / BEST · 步数</small><span id="steps" class="gold">0</span> <span style="color:var(--dim)">/</span> <span id="optimal">–</span></div>
-    <div class="chip"><small>TIME · 时间</small><span id="timer">0:00</span></div>
-    <div class="chip"><small>SHARDS · 碎片</small><span id="shards" class="cyan">◆ 0/0</span></div>
-    <div class="chip" id="beaconChip"><small>BEACONS · 航标</small><span id="beacons">✦ 0/0</span></div>
+    <div class="brand">Fog Harbor<small>LIGHTHOUSE · TIDAL MAZE</small></div>
+    <div class="chip" id="levelChip"><small>LEVEL</small><span id="levelName">—</span></div>
+    <div class="chip"><small>STEPS / BEST</small><span id="steps" class="gold">0</span> <span style="color:var(--dim)">/</span> <span id="optimal">–</span></div>
+    <div class="chip" id="timerChip"><small>TIME LEFT</small><span id="timer">0:00</span></div>
+    <div class="chip"><small>SHARDS</small><span id="shards" class="cyan">◆ 0/0</span></div>
+    <div class="chip" id="beaconChip"><small>BEACONS</small><span id="beacons">✦ 0/0</span></div>
     <div class="chip" id="beamDialWrap"><canvas id="beamDial" width="80" height="80"></canvas>
-      <span><small>BEAM · 光束</small><span id="beamLabel">E</span></span></div>
+      <span><small>BEAM</small><span id="beamLabel">E</span></span></div>
     <div class="spacer"></div>
     <button class="btn" id="btnHint" title="Show the next step of an optimal route (H)">💡 Hint</button>
     <button class="btn" id="btnUndo" title="Undo (Z)">↩ Undo</button>
     <button class="btn" id="btnWait" title="Wait one turn — the beam still turns (Space)">⏳ Wait</button>
     <button class="btn" id="btnRestart" title="Restart level (R)">⟳ Restart</button>
-    <button class="btn icon" id="btnSound" title="Sound on/off">🔊</button>
+    <button class="btn icon" id="btnMusic" title="Music on/off">🎵</button>
+    <button class="btn icon" id="btnSound" title="Sound effects on/off">🔊</button>
     <button class="btn icon" id="btnMotion" title="Reduce motion">🌊</button>
     <button class="btn icon" id="btnPause" title="Pause (P / Esc)">⏸</button>
     <button class="btn" id="btnMenu" title="Level menu">☰ Menu</button>
   </div>
 
+  <div id="urgentVignette"></div>
   <div id="toast"></div>
   <div id="controlsHint">
     <kbd>←↑↓→</kbd>/<kbd>WASD</kbd> move · <kbd>Space</kbd> wait<br>
@@ -135,8 +159,8 @@
   <!-- Menu / level select -->
   <div class="overlay" id="menuOverlay">
     <div class="card">
-      <h1>雾港灯塔：潮汐迷宫</h1>
-      <h2>Fog Harbor Lighthouse · Tidal Maze</h2>
+      <h1>Fog Harbor Lighthouse</h1>
+      <h2>Tidal Maze</h2>
       <p class="lede">You are the keeper. <b>Every step you take turns the lighthouse beam 45°</b> —
         planks float up only where the light falls, fog roads exist only while lit,
         and tide gates open on alternate angles. Collect the <b>lens shards ◆</b>,
@@ -144,16 +168,16 @@
       <div class="row center">
         <button class="btn primary" id="btnContinue" style="font-size:16px; padding:11px 26px;">▶ Play</button>
       </div>
-      <div class="sectionTitle">Harbour levels · 港湾关卡 <span id="totalStars" style="color:var(--gold)"></span></div>
+      <div class="sectionTitle">Harbour levels <span id="totalStars" style="color:var(--gold)"></span></div>
       <div id="levelGrid"></div>
-      <div class="sectionTitle">Endless harbour · 无尽模式 (seeded — same seed, same fog)</div>
+      <div class="sectionTitle">Endless harbour (seeded — same seed, same fog)</div>
       <div class="row">
         <input type="number" id="seedInput" value="2026" min="1" max="999999999">
         <button class="btn" id="btnEndless">⚓ Sail this seed</button>
         <button class="btn" id="btnRandomSeed">🎲 Random seed</button>
         <span style="color:var(--dim); font-size:12.5px;">Every generated harbour is BFS-verified solvable.</span>
       </div>
-      <div class="sectionTitle">How the harbour works · 玩法</div>
+      <div class="sectionTitle">How the harbour works</div>
       <div class="howto">
         <div><span class="dot" style="background:#8a6844"></span><b>Floating planks</b> rise only in the beam. Sunk = water.</div>
         <div><span class="dot" style="background:#7d6a52"></span><b>Fog planks</b> are invisible until the beam touches them.</div>
@@ -162,7 +186,7 @@
         <div><span class="dot" style="background:#f5a623"></span><b>Beacons ✦</b> + a short route + no beast-catch = three stars.</div>
         <div><span class="dot" style="background:#ff5d47"></span><b>Fog beast</b> patrols one tile per your step. Caught = back to start.</div>
         <div><span class="dot" style="background:#9fe8d8"></span><b>Twin lighthouses</b> sweep in anti-phase — two roads at once.</div>
-        <div><b>Map</b> (top right) fills in as you explore. Runs are timed and counted.</div>
+        <div><b>Map</b> (top right) fills in as you explore. The tide clock counts down — light the harbour before the fog closes in.</div>
       </div>
     </div>
   </div>
@@ -170,7 +194,7 @@
   <!-- Pause -->
   <div class="overlay hidden" id="pauseOverlay">
     <div class="card" style="max-width:440px;">
-      <h1 style="font-size:28px;">Paused · 暂停</h1>
+      <h1 style="font-size:28px;">Paused</h1>
       <h2>The beam holds its breath</h2>
       <div class="row center" style="margin-top:14px;">
         <button class="btn primary" id="btnResume">▶ Resume</button>
@@ -183,18 +207,31 @@
   <!-- Win -->
   <div class="overlay hidden" id="winOverlay">
     <div class="card" style="max-width:560px;">
-      <h1 style="font-size:30px;" id="winTitle">Harbour lit! · 港湾点亮</h1>
+      <h1 style="font-size:30px;" id="winTitle">Harbour lit!</h1>
       <div id="winStars">★★★</div>
       <div class="statGrid">
-        <div class="stat"><div class="v" id="winSteps">0</div><div class="k">STEPS · 步数</div></div>
-        <div class="stat"><div class="v" id="winBest">–</div><div class="k">OPTIMAL · 最优</div></div>
-        <div class="stat"><div class="v" id="winTime">0:00</div><div class="k">TIME · 时间</div></div>
-        <div class="stat"><div class="v" id="winBeacons">0/0</div><div class="k">BEACONS · 航标</div></div>
+        <div class="stat"><div class="v" id="winSteps">0</div><div class="k">STEPS</div></div>
+        <div class="stat"><div class="v" id="winBest">–</div><div class="k">OPTIMAL</div></div>
+        <div class="stat"><div class="v" id="winTime">0:00</div><div class="k">TIME</div></div>
+        <div class="stat"><div class="v" id="winBeacons">0/0</div><div class="k">BEACONS</div></div>
       </div>
       <div class="row center">
         <button class="btn primary" id="btnNext" style="font-size:15px; padding:10px 22px;">Next harbour →</button>
         <button class="btn" id="btnReplay">⟳ Replay</button>
         <button class="btn" id="btnWinMenu">☰ Menu</button>
+      </div>
+    </div>
+  </div>
+  <!-- Timeout -->
+  <div class="overlay hidden" id="timeoutOverlay">
+    <div class="card" style="max-width:480px;">
+      <h1 style="font-size:30px;">The fog closed in</h1>
+      <h2>The tide clock ran out</h2>
+      <p class="lede">The beam fades and the harbour goes dark — this time.
+        Your stars and progress are safe. Sail it again, keeper.</p>
+      <div class="row center">
+        <button class="btn primary" id="btnRetry" style="font-size:15px; padding:10px 22px;">⟳ Try again</button>
+        <button class="btn" id="btnTimeoutMenu">☰ Menu</button>
       </div>
     </div>
   </div>
