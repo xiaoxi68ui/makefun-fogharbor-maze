@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   LEVELS, PARSED_LEVELS, newGame, step, solve, hint, isLit, walkable,
   beastAt, generateEndless, shardsDone, starsFor, parTimeFor, timeState,
+  planRoute, ACTION_NAMES, beastCycle,
 } from '../game/src/logic.js';
 import {
   createAudioState, toggleMusic, toggleSfx, setUrgentState, barSeconds,
@@ -68,32 +69,32 @@ console.log('optimal steps per level:', optimals.join(', '));
   const level = PARSED_LEVELS[0];
   let litAngles = 0;
   for (let a = 0; a < 8; a++) {
-    eq(walkable(level, 4, 2, a), isLit(level, 4, 2, a), `plank walkable == lit at angle ${a}`);
-    if (isLit(level, 4, 2, a)) litAngles++;
+    eq(walkable(level, 5, 2, a), isLit(level, 5, 2, a), `plank walkable == lit at angle ${a}`);
+    if (isLit(level, 5, 2, a)) litAngles++;
   }
-  ok(litAngles >= 1 && litAngles <= 3, `plank lit for a narrow window (${litAngles}/8 angles)`);
+  ok(litAngles >= 2 && litAngles <= 3, `plank lit for a crossing window (${litAngles}/8 angles)`);
   const fog = PARSED_LEVELS[4];
   for (let a = 0; a < 8; a++) {
-    eq(walkable(fog, 5, 2, a), isLit(fog, 5, 2, a), `fog plank walkable == lit at angle ${a}`);
+    eq(walkable(fog, 6, 2, a), isLit(fog, 6, 2, a), `fog plank walkable == lit at angle ${a}`);
   }
 }
 
 // 5. Tide gates alternate with beam parity.
 {
-  const level = PARSED_LEVELS[3]; // Two Gates, Two Tides: g at (5,2), G at (8,2)
+  const level = PARSED_LEVELS[3]; // Two Gates, Two Tides: g at (6,2), G at (10,2)
   for (let a = 0; a < 8; a++) {
-    eq(walkable(level, 5, 2, a), a % 2 === 0, `teal gate at angle ${a}`);
-    eq(walkable(level, 8, 2, a), a % 2 === 1, `amber gate at angle ${a}`);
+    eq(walkable(level, 6, 2, a), a % 2 === 0, `teal gate at angle ${a}`);
+    eq(walkable(level, 10, 2, a), a % 2 === 1, `amber gate at angle ${a}`);
   }
 }
 
 // 6. Twin lighthouses: second beam is anti-phase (+4).
 {
-  const level = PARSED_LEVELS[8]; // Twin Lights, l at (10,6)
+  const level = PARSED_LEVELS[8]; // Twin Lights, l at (13,7)
   // A tile due west of the second lighthouse is lit exactly when the main
   // beam points east (so the second points west), range permitting.
-  eq(isLit(level, 8, 6, 0), true, 'second beam lights west tile when main beam east');
-  eq(isLit(level, 8, 6, 4), false, 'second beam dark on west tile when main beam west');
+  eq(isLit(level, 11, 7, 0), true, 'second beam lights west tile when main beam east');
+  eq(isLit(level, 11, 7, 4), false, 'second beam dark on west tile when main beam west');
 }
 
 // 7. Fog beast patrols ping-pong and catches the keeper.
@@ -117,7 +118,9 @@ console.log('optimal steps per level:', optimals.join(', '));
 {
   const level = PARSED_LEVELS[0];
   let s = newGame(level);
+  // Stand on the corridor tile west of the door (level 1 exit approach).
   s = { ...s, x: level.exit[0] - 1, y: level.exit[1] };
+  eq(level.tiles[s.y][s.x], '.', 'exit approach tile is corridor floor');
   const r = step(s, 'E');
   ok(r && !r.state.won, 'door does not win without shards');
   s = { ...s, shardMask: (1 << level.shards.length) - 1 };
@@ -218,6 +221,8 @@ LEVELS.forEach((def, i) => {
   const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
   ok(html.includes('TIME LEFT') && html.includes('btnMusic') && html.includes('timeoutOverlay'),
     'HUD has countdown, music toggle and timeout overlay');
+  ok(html.includes('id="coach"') && html.includes('goalPills'),
+    'first-level coach strip and menu goal pills present');
 }
 
 // 16. Walk motion: spring start/settle, velocity carried across chained
@@ -293,6 +298,76 @@ LEVELS.forEach((def, i) => {
   }
   ok(maxDip > 0.08, `plank dips under a boot (${maxDip.toFixed(3)})`);
   eq(dip.value, 0, 'plank dip springs back to rest');
+}
+
+// 17. Maze structure: every harbour is a real corridor maze (dense walls,
+// dead ends, no orphan floors, beacons reachable), and the screenshot
+// route planner stages shards-done + beacon-lit + door-open states.
+{
+  const countBits = (n) => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
+  PARSED_LEVELS.forEach((level, i) => {
+    let walls = 0, floors = 0, dead = 0;
+    for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
+      const c = level.tiles[y][x];
+      if (c === '#') walls++;
+      if ('.pfgG'.includes(c)) {
+        floors++;
+        let n = 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const t = level.tiles[y + dy]?.[x + dx];
+          if (t && '.pfgG'.includes(t)) n++;
+        }
+        if (n === 1) dead++;
+      }
+    }
+    ok(walls / (level.w * level.h) >= 0.34,
+      `level ${i + 1} wall density reads as a maze (${(walls / (level.w * level.h)).toFixed(2)})`);
+    ok(dead >= 4, `level ${i + 1} has dead-end alcoves (${dead})`);
+    // Static connectivity: no orphan corridor tiles.
+    const reach = new Set([level.start.join(',')]);
+    const queue = [level.start];
+    while (queue.length) {
+      const [x, y] = queue.pop();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx, ny = y + dy, t = level.tiles[ny]?.[nx];
+        if (t && '.pfgG'.includes(t) && !reach.has(nx + ',' + ny)) {
+          reach.add(nx + ',' + ny); queue.push([nx, ny]);
+        }
+      }
+    }
+    eq(reach.size, floors, `level ${i + 1} every corridor tile reachable`);
+    // Beast patrol stays on corridor floor, stepping tile to tile.
+    if (level.beast) {
+      level.beast.path.forEach(([x, y], j) => {
+        ok('.pfgG'.includes(level.tiles[y][x]), `level ${i + 1} beast path tile ${j} on floor`);
+        if (j > 0) {
+          const [px, py] = level.beast.path[j - 1];
+          eq(Math.abs(x - px) + Math.abs(y - py), 1, `level ${i + 1} beast path step ${j} adjacent`);
+        }
+      });
+    }
+    // Screenshot staging route: real replay, shards done, beacon lit, not won.
+    const route = planRoute(level, { minBeacons: 1 });
+    ok(route !== null, `level ${i + 1} planRoute finds a staging route`);
+    if (route) {
+      let s = newGame(level);
+      for (const action of route) { const r = step(s, action); ok(r !== null, `level ${i + 1} plan action legal`); if (!r) break; s = r.state; }
+      ok(shardsDone(s), `level ${i + 1} staged state has all shards (door open)`);
+      ok(countBits(s.beaconMask) >= 1, `level ${i + 1} staged state has a beacon lit`);
+      ok(!s.won, `level ${i + 1} staged state has not won yet`);
+      ok(s.explored.size >= floors * 0.45,
+        `level ${i + 1} staged minimap substantially filled (${s.explored.size}/${floors})`);
+    }
+  });
+  // Endless harbours are rock mazes too, not open water.
+  for (const seed of [7, 42, 2026]) {
+    const lv = generateEndless(seed);
+    let walls = 0;
+    for (const row of lv.tiles) for (const c of row) if (c === '#') walls++;
+    ok(walls / (lv.w * lv.h) >= 0.3, `endless seed ${seed} wall density (${(walls / (lv.w * lv.h)).toFixed(2)})`);
+    ok(planRoute(lv, { minBeacons: 1 }) !== null, `endless seed ${seed} staging route exists`);
+  }
+  void ACTION_NAMES; void beastCycle;
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
