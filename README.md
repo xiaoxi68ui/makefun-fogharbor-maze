@@ -1,4 +1,6 @@
-# Fog Harbor Lighthouse: Tidal Maze
+# FOGHARBOR — turn the beam, raise the road
+
+**12 handcrafted mazes + endless · 3 keeper tools · 36 stars**
 
 [![bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/xiaoxi68ui/makefun-fogharbor-maze/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
@@ -43,13 +45,27 @@ edges, a ticking heartbeat in the music, and fog closing in at zero.
   state-space BFS that powers the hint button, with an optimal length
   worth playing.
 - **Three stars** per level: finish, finish near-optimally, light all
-  beacons without being caught.
+  beacons without being caught. The settlement card prints the exact
+  deduction (`BEACONS 0/2 \u2192 \u22121\u2605`), so the rating always explains itself.
+- **3 keeper tools** (physical, on the board): **Chalk Route** (C, 3 charges —
+  a numbered gold line of the next 8 optimal steps), **Beam Preview** (B —
+  ghost beam at the next angle, RISES/SINKS rings on planks), **Beast
+  Intent** (V — red arrow + footprints for the beast's next tile). The
+  **Route Math** panel keeps three big figures — door distance, wait
+  cost and beast distance — plus a forecast line (which gate opens next,
+  where the beast stands after waiting, route total), so every decision
+  is arithmetic you can read at thumbnail size. One merged board pill by
+  the keeper carries the over-best delta and chalk waits; a dashed arrow
+  shows the next beam direction without repeating its label. The level
+  menu shows a real, environment-coloured map thumbnail and one mechanism
+  word per harbour, with the current harbour ringed in gold; settlement
+  names the next unlock beside an enlarged endless-harbour scene.
 - Undo, restart, BFS hint arrow, pause, reduce-motion toggle, and a fully
   procedural WebAudio score: layered pad chords, bass, pentatonic plucks,
   waves and a distant lighthouse bell, plus synthesized SFX for steps,
   planks, gates, shards, beacons, the beast, victory and timeout.
   Music and SFX mute independently; no audio files, no external assets.
-- Keyboard (arrows/WASD, Space to wait, Z undo, R restart, H hint),
+- Keyboard (arrows/WASD, Space to wait, Z undo, R restart, H hint, C chalk, B preview, V intent),
   mouse (click a tile), and touch (swipe / tap) all play.
 
 ## How it is built
@@ -67,9 +83,9 @@ to this entry; there are no external assets.
 | `game/src/logic.js` | Rules, 12 levels, state-space BFS solver, seeded generator (shared by browser + tests) |
 | `game/src/render.js` | Isometric canvas renderer |
 | `game/src/anim.js` | Walk springs and gait posing: velocity-preserving steps, footfalls, lantern/hat/coat secondary motion (shared by browser + tests) |
-| `game/src/main.js` | Screens, input, animation, progress, screenshot staging (`?shot=cover\|crossed\|dual\|urgent\|endless`) |
+| `game/src/main.js` | Screens, input, animation, progress, screenshot staging (`?shot=cover\|map\|reward\|settle\|crossed\|urgent\|endless`) |
 | `game/src/audio.js` | Procedural WebAudio sounds |
-| `tests/run.mjs` | Automated tests (1,250): every level BFS-solved and replayed, maze-structure checks (wall density, dead ends, connectivity), screenshot-route staging, mechanics, 60-seed generator sweep |
+| `tests/run.mjs` | Automated tests (1,589): every level BFS-solved and replayed, maze-structure checks (wall density, dead ends, connectivity), screenshot-route staging, keeper tools, decision accounting, star-deduction labels, forecast line, focal-discipline and menu-thumbnail contracts, all-English scan, 60-seed generator sweep |
 | `main.ts` | make.fun entry program: copies `game/` + `screenshots/` to the output dir, writes `dossier.json` |
 | `vendor/makefun-game.ts` | Official kit library, unchanged |
 
