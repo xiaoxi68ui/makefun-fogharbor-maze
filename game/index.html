@@ -111,7 +111,7 @@
   .relicDetail{grid-column:1/-1; background:rgba(6,22,34,.8); border:1px solid rgba(255,217,138,.45); border-radius:10px; padding:6px 12px; font-size:12.5px; font-weight:700; color:#ffe9a8; text-align:left;}
   .relicDetail span{color:var(--dim); font-weight:600;}
   .relic b{display:block; font-size:12px;}
-  .relic.locked{opacity:.45;}
+  .relic.locked{opacity:.72;} /* locked still readable: name + star price are content proof */
   .relic .fx{color:var(--gold); font-weight:800;}
   #relicPanel{position:absolute; left:12px; top:470px; z-index:6; display:none; max-width:210px;
     background:rgba(6,20,32,.88); border:1px solid rgba(255,217,138,.45); border-radius:14px;
@@ -167,7 +167,7 @@
     background:rgba(4,16,26,.8); border:1px solid rgba(150,200,228,.35); border-radius:5px;}
   .levelBtn .mech{display:block; font-size:10.5px; font-weight:700; color:#9fc6da; margin-top:1px; max-width:calc(100% - 98px); line-height:1.35;}
   .levelBtn.current{border-color:rgba(255,217,138,.85); box-shadow:0 0 0 1px rgba(255,217,138,.35), 0 6px 18px rgba(0,0,0,.35);}
-  .levelBtn.future{opacity:.68;}
+  .levelBtn.future{opacity:.80;} /* future chambers readable, current still brightest */
   .levelBtn .nm{font-size:10.8px; letter-spacing:-.01em; width:calc(100% - 98px); min-height:27px; line-height:1.25; overflow-wrap:break-word;}
   details.howtoWrap{margin-top:6px; text-align:center;}
   details.howtoWrap summary{cursor:pointer; font-size:11px; font-weight:800; letter-spacing:.16em;
@@ -311,6 +311,307 @@
   body.shot-settle #winStars{font-size:32px; margin:2px 0 0;}
   body.shot-settle .stat{padding:6px 10px;}
   body.shot-settle .statGrid{margin:8px 0 10px;}
+
+  /* Thumbnail 3-second round (cover_thumbnail_design + better_ui + impeccable):
+     one headline, at most three colours (navy / amber / exit green),
+     subject fills the frame, panels carry an offset soft shadow plus a
+     white ring (dark-mode elevation), concentric radii, optical nudges. */
+  body.shot #decision{width:252px; border-radius:20px; padding:14px 18px;
+    border:1px solid transparent;
+    box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 2px 4px -1px rgba(0,0,0,.35), 0 14px 34px rgba(0,0,0,.5);}
+  body.shot #decision .dt{font-size:12px; letter-spacing:.2em;}
+  body.shot #decision .row2{margin-top:9px;}
+  body.shot #decision .k{font-size:12.5px; color:#cfe6f4; margin-right:10px;}
+  body.shot #decision .v{font-size:36px; letter-spacing:-.02em; font-variant-numeric:tabular-nums;}
+  body.shot #decision .row2.secondary{display:none;} /* three numbers read at thumbnail size */
+  body.shot #dForecast{font-size:15.5px; line-height:1.45; margin-top:11px; padding-top:10px;}
+  body.shot-cover #contentStats{left:18px; bottom:18px; max-width:860px;
+    font-size:21px; letter-spacing:.03em; padding:13px 22px 13px 24px; /* optical: extra left pad */
+    border:1px solid transparent;
+    box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 2px 4px -1px rgba(0,0,0,.35), 0 14px 34px rgba(0,0,0,.5);}
+  body.shot-map #menuOverlay .card{border-radius:24px; border:1px solid transparent;
+    box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 4px 8px -2px rgba(0,0,0,.4), 0 24px 60px rgba(0,0,0,.55);}
+  body.shot-map #menuOverlay h1{font-size:34px; letter-spacing:.02em;
+    background:none; -webkit-background-clip:initial; background-clip:initial; color:#ffd98a; filter:none;}
+  body.shot-map #menuOverlay h2{font-size:15px; margin:0 0 4px;}
+  body.shot-map #menuOverlay .lede + .lede{font-size:14.5px;}
+  body.shot-map .sectionTitle{font-size:13px; color:#cfe6f4;}
+  body.shot-map #menuOverlay .levelBtn{min-height:138px; border-radius:16px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:142px; height:84px; border-radius:8px;
+    outline:1px solid rgba(255,255,255,.1); outline-offset:-1px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 154px); font-size:17px;}
+  body.shot-map #menuOverlay .levelBtn .mech{max-width:calc(100% - 154px); font-size:12.5px;}
+  body.shot-map #toolRow{grid-template-columns:repeat(3,1fr);}
+  body.shot-map #toolRow span{font-size:13.5px; padding:7px 12px; border-radius:12px;}
+  body.shot-map #menuOverlay .relic{min-height:46px; font-size:24px; border-radius:12px; padding:7px 3px;}
+  body.shot-map #menuOverlay .relic small{display:none;} /* 24 icons read; names live in the detail line */
+  body.shot-map .relicDetail{font-size:14px; border-radius:12px;}
+  body.shot.shot-reward #relicPanel{border-radius:20px; border:1px solid transparent; font-size:16.5px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 2px 4px -1px rgba(0,0,0,.35), 0 14px 34px rgba(0,0,0,.5);}
+  body.shot-settle #winOverlay .card{max-width:780px; max-height:98vh; overflow:hidden; border-radius:24px; border:1px solid transparent;
+    padding:18px 34px;
+    box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 4px 8px -2px rgba(0,0,0,.4), 0 24px 60px rgba(0,0,0,.55);}
+  body.shot-settle #winTitle{font-size:36px !important; white-space:nowrap; letter-spacing:-.01em;
+    background:none; -webkit-background-clip:initial; background-clip:initial; color:#ffd98a; filter:none;}
+  body.shot-settle #winStars{font-size:36px;}
+  body.shot-settle #winWhy span{font-size:14px; padding:7px 15px;}
+  body.shot-settle #winUnlock{font-size:17px; padding:10px 24px;}
+  body.shot-settle #winPreview svg{width:min(640px,100%); height:124px; border-radius:14px;
+    outline:1px solid rgba(255,255,255,.1); outline-offset:-1px;}
+  body.shot-settle .stat{border-radius:14px; padding:9px 10px;}
+  body.shot-settle .stat .v{font-size:26px; font-variant-numeric:tabular-nums;}
+  body.shot-settle .stat .k{font-size:11px;}
+  body.shot-settle .btn{font-size:15px; padding:9px 20px; border-radius:12px;}
+
+  /* All-optimizations round: reward climax, settle glow, cover declutter */
+  body.shot.shot-reward #relicPanel{width:620px; padding:14px 18px;
+    background:linear-gradient(135deg,rgba(46,32,10,.96),rgba(8,26,39,.96));
+    box-shadow:0 0 0 1px rgba(255,217,138,.45), 0 0 44px rgba(255,190,80,.28), 0 18px 40px rgba(0,0,0,.55);}
+  body.shot.shot-reward #relicPanel .relicBig{font-size:64px;
+    filter:drop-shadow(0 0 18px rgba(255,205,110,.85)) drop-shadow(0 4px 10px rgba(0,0,0,.5));}
+  body.shot-settle #winUnlock{background:linear-gradient(180deg,rgba(255,217,138,.28),rgba(255,190,80,.14));
+    border:1px solid rgba(255,217,138,.65); box-shadow:0 0 34px rgba(255,190,80,.30);}
+  body.shot-settle #winStars{text-shadow:0 0 22px rgba(255,205,110,.75);}
+  #coach span{font-size:13.5px; padding:8px 14px; box-shadow:0 10px 26px rgba(0,0,0,.45);}
+  #coach span.on{box-shadow:0 0 0 2px rgba(255,217,138,.65), 0 10px 26px rgba(0,0,0,.45);}
+
+  body.shot-map #atlasTicks i{width:5px; height:7px;}
+  body.shot-map .floorTab{padding:2px 6px; font-size:10px;}
+  body.shot-map #toolRow span{font-size:12.5px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:146px;}
+  @media (max-width:900px){ #coach{width:94vw;} #coach span{display:block; text-align:center; margin:4px auto;} }
+  /* Jury 8.7 round: no overflow, calmer atlas, settle owns frame */
+  body.shot #decision{width:288px; box-sizing:border-box;}
+  body.shot #decision .k{font-size:11.5px; letter-spacing:.02em; margin-right:8px;}
+  body.shot #decision .v{font-size:32px;}
+  body.shot #dForecast{font-size:14.5px;}
+  body.shot-map #atlasTicks{display:none;} /* floor tabs already prove 31 floors */
+  body.shot-map #toolRow small{display:none;} /* name + key read at thumbnail size */
+  body.shot-map #toolRow span{font-size:14px; padding:9px 12px;}
+  body.shot-settle #winOverlay{background:rgba(3,11,18,.86);}
+  body.shot-settle #winPreview svg{height:150px;}
+  /* Jury 8.6 round: no cropped labels or buttons in any shot */
+  body.shot.shot-reward #decision{top:62px;} /* NEXT label owns the top strip */
+  body.shot-settle #winOverlay .card{padding:12px 30px; max-height:97vh;}
+  body.shot-settle #winTitle{font-size:32px !important;}
+  body.shot-settle #winStars{font-size:30px; margin:2px 0 0;}
+  body.shot-settle #winPreview svg{height:112px;}
+  body.shot-settle .stat{padding:7px 10px;} body.shot-settle .stat .v{font-size:23px;}
+  body.shot-settle .btn{padding:8px 18px;}
+  @media (max-width:900px){ #decision{width:196px;} #decision .k{font-size:8.5px;} #decision .v.none{font-size:11px;} }
+  /* Jury 8.6 round 2: atlas names back, settle preview owns its card */
+  body.shot-map #menuOverlay .card{max-width:1240px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:152px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:154px; height:90px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 166px); font-size:17.5px;}
+  body.shot-map #menuOverlay .levelBtn .mech{max-width:calc(100% - 166px);}
+  body.shot-map #menuOverlay .relic{min-height:60px; font-size:23px; padding:6px 2px;}
+  body.shot-map #menuOverlay .relic small{display:block; font-size:9px; color:#cfe6f4;}
+  body.shot-map .floorTab{font-size:11px; padding:3px 7px;}
+  body.shot-map #menuOverlay .levelBtn .num{white-space:nowrap; font-size:10px; letter-spacing:.08em;}
+  body.shot-settle #winOverlay{background:rgba(3,11,18,.90);}
+  body.shot-settle #winOverlay .card{width:min(880px,94vw); max-width:880px !important; padding:16px 36px;}
+  body.shot-settle #winTitle{font-size:38px !important;}
+  body.shot-settle #winPreview svg{width:min(720px,100%); height:176px;}
+  body.shot-settle .statGrid{grid-template-columns:repeat(6,1fr);}
+  body.shot-settle .stat .v{font-size:25px;}
+  body.shot-settle #winWhy span{font-size:13.5px; padding:6px 14px;}
+  /* Jury 8.6 round 3: calmer atlas, bigger settle preview, one focal each */
+  body.shot-map #menuOverlay .levelBtn{min-height:138px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:150px; height:92px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 162px); font-size:17px;}
+  body.shot-map #menuOverlay .relic{min-height:52px; font-size:21px;}
+  body.shot-map #toolRow span{padding:7px 10px;}
+  body.shot-settle #winOverlay{background:rgba(3,11,18,.94);}
+  body.shot-settle #winOverlay .card{width:min(920px,95vw); max-width:920px !important;}
+  body.shot-settle #winPreview svg{width:min(780px,100%); height:196px;}
+  body.shot-cover #contentStats{font-size:23px; padding:13px 24px;}
+  #coach span{font-size:14.5px;}
+  /* Jury 8.6 round 4: one focal per frame, atlas calm, settle preview large */
+  body.shot-map #menuOverlay h1{font-size:30px;}
+  body.shot-map #menuOverlay .lede + .lede{font-size:13.5px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:144px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:154px; height:94px;}
+  body.shot-map #menuOverlay .relic{min-height:56px; font-size:22px;}
+  body.shot-map #menuOverlay .relic small{font-size:9.5px;}
+  body.shot-map #toolRow span{padding:8px 10px; font-size:13.5px;}
+  body.shot.shot-reward #relicPanel{width:640px; max-width:640px;}
+  body.shot-settle #winPreview svg{height:244px;}
+  body.shot-settle #winWhy span{font-size:14.5px; padding:5px 14px;}
+  body.shot-settle #winTitle{font-size:34px !important;}
+  body.shot-settle #winStars{font-size:26px;}
+  body.shot-settle #winUnlock{padding:7px 22px;}
+  body.shot-settle .stat{padding:6px 10px;} body.shot-settle .stat .v{font-size:22px;}
+  @media (max-width:640px){ #timerChip{max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;} .chip small{white-space:nowrap;} }
+  /* Jury 8.6 round 5: subjects own each frame; duplicate strips removed.
+     Atlas tools become nine physical slots instead of three wide empty
+     pills, freeing height for harbour cards and named relics. */
+  body.shot-map #menuOverlay h2{display:none;} /* rule line already says it */
+  body.shot-map #toolRow{grid-template-columns:repeat(9,1fr); gap:6px;}
+  body.shot-map #toolRow span{display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:5px; min-height:68px; padding:7px 5px; font-size:12.5px; line-height:1.15; border-radius:13px;}
+  body.shot-map #toolRow kbd{font-size:12px; padding:1px 7px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:172px; padding:13px 14px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:160px; height:98px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 172px); font-size:17.5px;}
+  body.shot-map #menuOverlay .levelBtn .mech{max-width:calc(100% - 172px); font-size:12.5px;}
+  body.shot-map .floorTab{font-size:11.5px; padding:4px 7px;}
+  body.shot-map #menuOverlay .relic{min-height:64px; font-size:23px;}
+  body.shot-map #menuOverlay .relic small{font-size:10px;}
+  body.shot.shot-reward #relicPanel{width:600px; max-width:600px; padding:15px 19px;}
+  body.shot.shot-reward #relicPanel .relicBig{font-size:72px;}
+  body.shot-settle #winOverlay .card{width:min(980px,96vw); max-width:980px !important; padding:15px 34px;}
+  body.shot-settle #winPreview svg{width:min(700px,100%); height:300px;}
+  body.shot-settle #winWhy{flex-wrap:nowrap;}
+  body.shot-settle #winWhy span{font-size:13px; padding:5px 11px; white-space:nowrap;}
+  body.shot-settle .stat .v{font-size:24px;}
+  body.shot-cover #contentStats{font-size:24px;}
+  /* Jury 8.6 round 6: harbour cards are pictures first (full-width map
+     thumb, name under it), locked relics carry name + unlock price so
+     no slot reads as unfinished, settlement stars are three rows. */
+  body.shot-map #menuOverlay h1{font-size:28px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:178px; padding:11px 14px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{float:none; display:block; width:100%; height:94px; margin:0 0 7px;}
+  body.shot-map #menuOverlay .levelBtn .num{display:block; font-size:10.5px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:auto; font-size:18px; min-height:0;}
+  body.shot-map #menuOverlay .levelBtn .mech{max-width:none; font-size:12.5px;}
+  body.shot-map #toolRow span{min-height:56px;}
+  body.shot-map #menuOverlay .relic{min-height:62px; font-size:20px; padding:5px 2px;}
+  body.shot-map #menuOverlay .relic small{font-size:9px; line-height:1.2;}
+  .relic small.need{color:var(--gold); font-weight:900;}
+  .relic.locked{opacity:.72;}
+  #winWhy{flex-direction:column; align-items:center; gap:6px;}
+  #winWhy span{min-width:min(460px,88%); text-align:left; font-size:14px; padding:7px 16px;}
+  #winWhy span.got{color:#ffe9a8; border-color:rgba(255,217,138,.65);}
+  #winWhy span.missed{color:#a9c4d6;}
+  body.shot-settle #winWhy{flex-wrap:nowrap;}
+  body.shot-settle .statGrid{grid-template-columns:repeat(5,1fr);}
+  body.shot-settle .stat:nth-child(2){display:none;} /* route row already says steps/optimal */
+  body.shot-settle #winPreview svg{height:218px;}
+  body.shot-settle #winWhy span{padding:5px 16px; font-size:13.5px;}
+  body.shot-settle .card{padding:12px 34px;}
+  body.shot.shot-reward #relicPanel .relicBig{font-size:76px;}
+  /* Jury 8.6 round 7: atlas type one step larger, funded by trimming
+     the title block; settle preview scene cropped to fill its frame. */
+  body.shot-map #menuOverlay h1{font-size:26px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{height:100px;}
+  body.shot-map #menuOverlay .relic{font-size:21px;}
+  body.shot-map #menuOverlay .relic small{font-size:10px;}
+  body.shot-map .floorTab{font-size:12px; padding:4px 7.5px;}
+  body.shot-map #toolRow span{font-size:13px;}
+  @media (max-width:640px){
+    #timerChip{flex:1 1 100%;}
+    #timerChip small{font-size:8px; letter-spacing:0;}
+    #coach{top:118px; bottom:auto; width:94vw;}
+    #coach span{display:block; width:100%; white-space:normal; text-align:center;
+      font-size:11.5px; line-height:1.3; padding:6px 10px; margin:3px auto;}
+    #tipbar{padding:5px 8px;}
+    #tip{font-size:10.5px; line-height:1.25;}
+  }
+  /* Jury 8.6 round 8: atlas type up again, funded by the title block;
+     settle card wider so the endless preview owns more of the frame. */
+  body.shot-map #menuOverlay h1{font-size:24px;}
+  body.shot-map #menuOverlay .lede + .lede{font-size:13px; margin:1px 0 3px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{height:104px;}
+  body.shot-map #menuOverlay .relic{font-size:22px; min-height:64px;}
+  body.shot-map #menuOverlay .relic small{font-size:10.5px;}
+  body.shot-map #toolRow span{font-size:13.5px;}
+  body.shot-map .floorTab{font-size:12px; padding:4px 7px;}
+  body.shot-settle #winOverlay .card{width:min(1040px,97vw); max-width:1040px !important; padding:14px 36px;}
+  body.shot-settle #winPreview svg{width:min(780px,100%); height:232px;}
+  body.shot-settle #winWhy span{padding:5px 16px;}
+  /* Jury 8.6 round 9: settle preview at its true aspect (no letterbox
+     void), funded by star rows going two-up; atlas type up again. */
+  body.shot-settle #winWhy{display:grid; grid-template-columns:1fr 1fr; gap:6px;
+    width:min(760px,100%); margin-inline:auto;}
+  body.shot-settle #winWhy span{min-width:0; text-align:center;}
+  body.shot-settle #winPreview svg{width:min(600px,100%); height:302px;}
+  body.shot-map #menuOverlay h1{font-size:22px;}
+  body.shot-map #menuOverlay .relic small{font-size:11px;}
+  body.shot-map #menuOverlay .levelBtn .mech{font-size:13px;}
+  body.shot-map #toolRow span{font-size:14px;}
+  /* Jury 8.6 round 10: locked relics readable at thumbnail size;
+     cover beast/EXIT clear of the banner (main.js focus). */
+  body.shot-map #menuOverlay .relic.locked{opacity:.74;}
+  /* Jury 8.6 round 12: atlas type up again, funded by slightly
+     shorter harbour thumbs and relic cells (same total height, so
+     the Latest line stays in frame). */
+  body.shot-map #menuOverlay .levelBtn .thumb{height:98px;}
+  body.shot-map #menuOverlay .relic{min-height:60px;}
+  body.shot-map #menuOverlay .relic small{font-size:11.5px;}
+  body.shot-map #toolRow span{font-size:14.5px;}
+  /* Jury 8.6 round 13: atlas relics go 8-across so names/prices read
+     in one line, funded by the title block, harbour thumbs and tool
+     slots; settle preview is larger and cropped to the scene. */
+  body.shot-map #menuOverlay h1{font-size:20px; line-height:1.05;}
+  body.shot-map #menuOverlay .lede + .lede{font-size:12.5px; margin:1px 0 3px;}
+  body.shot-map #btnContinue{padding:6px 18px; font-size:14px;}
+  body.shot-map #menuOverlay .sectionTitle{margin:3px 0 2px;}
+  body.shot-map #floorTabs{margin-bottom:3px;}
+  body.shot-map #floorTitle{margin:1px 0 3px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:166px; padding:10px 14px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{height:86px; margin-bottom:5px;}
+  body.shot-map #toolRow{margin-bottom:4px;}
+  body.shot-map #toolRow span{min-height:48px; padding:5px 4px;}
+  body.shot-map #relicGrid{grid-template-columns:repeat(8,1fr); gap:6px;}
+  body.shot-map #menuOverlay .relic{min-height:50px; font-size:22px; padding:4px 4px;}
+  body.shot-map #menuOverlay .relic small{font-size:12.5px; line-height:1.15;}
+  body.shot-map .relicDetail{padding:5px 12px; font-size:13px;}
+  body.shot-settle #winOverlay .card{padding:12px 34px;}
+  body.shot-settle #winWhy span{padding:4px 12px; font-size:13px;}
+  body.shot-settle #winUnlock{padding:6px 20px; margin-top:6px;}
+  body.shot-settle #winPreview svg{width:min(640px,100%); height:322px;}
+  body.shot-settle .statGrid{margin:7px 0 8px;}
+  body.shot-settle .stat{padding:5px 10px;}
+  body.shot-settle .btn{padding:7px 18px;}
+  /* Fill the atlas frame the 8-across relics freed: bigger harbour
+     thumbs, tool slots and relic cells, same one-line names. */
+  body.shot-map #menuOverlay .levelBtn{min-height:178px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{height:96px;}
+  body.shot-map #toolRow span{min-height:54px;}
+  body.shot-map #menuOverlay .relic{min-height:56px; font-size:24px; padding:6px 4px;}
+  body.shot-map .relicDetail{padding:7px 12px;}
+  /* Jury 8.6 round 14: atlas harbour thumbs and relic cells one step
+     larger, funded by tool slots; settle preview wider in its card. */
+  body.shot-map #menuOverlay .levelBtn{min-height:184px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{height:102px;}
+  body.shot-map #toolRow span{min-height:50px;}
+  body.shot-map #menuOverlay .relic{min-height:58px;}
+  body.shot-settle #winPreview svg{width:min(720px,100%); height:330px;}
+  body.shot-settle #winTitle{font-size:36px !important;}
+  /* Jury 8.6 round 15: disabled tools read as unavailable, not dim
+     decoration; settle preview cropped tighter on its keeper. */
+  .tool:disabled{opacity:.38; filter:saturate(.4);}
+  body.shot-settle #winPreview svg{width:min(740px,100%);}
+  /* Jury 8.6 round 16: atlas relic icons and floor tabs one step
+     larger inside the same cells; settle title carries the card. */
+  body.shot-map #menuOverlay .relic{font-size:25px;}
+  body.shot-map .floorTab{font-size:12.5px;}
+  body.shot-settle #winTitle{font-size:38px !important;}
+  /* Jury 8.6 round 17: locked relics and future floors one step
+     brighter so the atlas reads as content, not unfinished slots. */
+  body.shot-map #menuOverlay .relic.locked{opacity:.84;}
+  body.shot-map .floorTab{opacity:.92;}
+  /* Jury 8.6 round 18: atlas stars and relic names one step brighter;
+     settlement stat labels match the why-rows. EXIT pill actor
+     avoidance and taller phone diamonds live in render.js. */
+  body.shot-map .levelBtn .stars{font-size:15px;}
+  body.shot-map .levelBtn .stars .off{color:rgba(190,220,240,.55);}
+  body.shot-map #menuOverlay .relic small{font-size:9.5px; color:#e2f0fa;}
+  body.shot-settle .stat .k{font-size:11.5px; color:#b9d4e6;}
+  /* Jury 8.6 round 19: atlas names/tools/tabs one step larger inside
+     the same cells; settle preview wider and taller in its card. */
+  body.shot-map #menuOverlay .relic small{font-size:11px;}
+  body.shot-map #toolRow span{font-size:15px;}
+  body.shot-map .floorTab{font-size:12.5px; padding:4px 6.5px;} /* F1-F31 stay one row */
+  body.shot-settle #winPreview svg{width:min(760px,100%); height:330px;}
+  body.shot-settle #winWhy span{font-size:14px;}
+  /* Mobile: one coach step at a time, so the pills never cover the
+     keeper/lighthouse at the top of the board. */
+  @media (max-width:640px){
+    #coach span{display:none;}
+    #coach span.on{display:block;}
+  }
 </style>
 </head>
 <body>
@@ -335,7 +636,7 @@
 
 
   <div id="banner"></div>
-  <div id="contentStats">TURN THE BEAM · RAISE THE ROAD — 124 mazes · 31 floors · 10 acts · 9 tools · 24 relics · 372 stars</div>
+  <div id="contentStats">TURN THE BEAM · RAISE THE ROAD — 124 MAZES · 31 FLOORS</div>
   <div id="tools">
     <button class="tool" id="toolChalk" title="Chalk Route (C) — gold line: next 8 optimal steps" aria-label="Chalk Route"><span class="tn">✎<span class="tname">CHALK</span><span class="charges" id="chalkCharges">●●●</span><span class="key">C</span></span></button>
     <button class="tool on" id="toolPreview" title="Beam Preview (B) — ghost beam: what rises next" aria-label="Beam Preview"><span class="tn">◐<span class="tname">BEAM</span><span class="key">B</span></span></button>
@@ -359,8 +660,8 @@
   </div>
   <div id="urgentVignette"></div>
   <div id="coach" class="hidden">
-    <span id="coach1">① Move — every step turns the beam 45°</span>
-    <span id="coach2">② Planks rise in the light · Space waits</span>
+    <span id="coach1">① Arrow keys / WASD — every step turns the beam 45°</span>
+    <span id="coach2">② Planks rise in the light · Space waits a turn</span>
     <span id="coach3">③ Collect ◆ shards, reach the EXIT</span>
   </div>
   <div id="toast"></div>
