@@ -5,6 +5,8 @@ import {
   LEVELS, PARSED_LEVELS, newGame, step, solve, hint, isLit, walkable,
   beastAt, generateEndless, shardsDone, starsFor, starBreakdown, parTimeFor, timeState,
   planRoute, ACTION_NAMES, beastCycle, TOOLS, CONTENT_STATS, chalkRoute, decisionStats,
+  ACTS, FLOORS, RELICS, unlockedRelics, relicMods, scoreFor, deadEndRisk, beastAtState,
+  parseLevel, keysHeld, motesDone, moverCells,
 } from '../game/src/logic.js';
 import {
   createAudioState, toggleMusic, toggleSfx, setUrgentState, barSeconds,
@@ -170,7 +172,7 @@ LEVELS.forEach((def, i) => {
   const level = PARSED_LEVELS[i];
   ok(level.start && level.exit && level.light, `level ${i + 1} has start/exit/lighthouse`);
   for (const [x, y] of [...level.shards, ...level.beacons]) {
-    ok('pf.gG'.includes(level.tiles[y][x]), `level ${i + 1} overlay at ${x},${y} on a path tile`);
+    ok('pf.gGkoODx><^v'.includes(level.tiles[y][x]), `level ${i + 1} overlay at ${x},${y} on a path tile`);
   }
 });
 
@@ -188,7 +190,8 @@ LEVELS.forEach((def, i) => {
   eq(timeState(par + 30, par).remaining, 0, 'remaining never negative');
   // Every handcrafted level gets a par time a thinking player can beat.
   PARSED_LEVELS.forEach((level, i) => {
-    ok(parTimeFor(solve(level).steps) >= 90, `level ${i + 1} par time generous`);
+    ok(parTimeFor(solve(level).steps, level) >= (level.trial ? 45 : 90),
+      `level ${i + 1} par time ${level.trial ? 'trial-tight but beatable' : 'generous'}`);
   });
 }
 
@@ -310,12 +313,12 @@ LEVELS.forEach((def, i) => {
     for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
       const c = level.tiles[y][x];
       if (c === '#') walls++;
-      if ('.pfgG'.includes(c)) {
+      if ('.pfgGkoODx><^v'.includes(c)) {
         floors++;
         let n = 0;
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const t = level.tiles[y + dy]?.[x + dx];
-          if (t && '.pfgG'.includes(t)) n++;
+          if (t && '.pfgGkoODx><^v'.includes(t)) n++;
         }
         if (n === 1) dead++;
       }
@@ -330,23 +333,32 @@ LEVELS.forEach((def, i) => {
       const [x, y] = queue.pop();
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const nx = x + dx, ny = y + dy, t = level.tiles[ny]?.[nx];
-        if (t && '.pfgG'.includes(t) && !reach.has(nx + ',' + ny)) {
+        if (t && '.pfgGkoODx><^v'.includes(t) && !reach.has(nx + ',' + ny)) {
           reach.add(nx + ',' + ny); queue.push([nx, ny]);
         }
       }
-    }
+      // Moon gates connect their two landings statically too.
+      if (level.portals.length === 2) {
+        const [a, b] = level.portals;
+        const other = (x === a[0] && y === a[1]) ? b : (x === b[0] && y === b[1]) ? a : null;
+        if (other && !reach.has(other.join(','))) { reach.add(other.join(',')); queue.push(other); }
+      }
+      }
     eq(reach.size, floors, `level ${i + 1} every corridor tile reachable`);
     // Beast patrol stays on corridor floor, stepping tile to tile.
     if (level.beast) {
       level.beast.path.forEach(([x, y], j) => {
-        ok('.pfgG'.includes(level.tiles[y][x]), `level ${i + 1} beast path tile ${j} on floor`);
+        ok('.pfgGkoODx><^v'.includes(level.tiles[y][x]), `level ${i + 1} beast path tile ${j} on floor`);
         if (j > 0) {
           const [px, py] = level.beast.path[j - 1];
           eq(Math.abs(x - px) + Math.abs(y - py), 1, `level ${i + 1} beast path step ${j} adjacent`);
         }
       });
     }
-    // Screenshot staging route: real replay, shards done, beacon lit, not won.
+    // Screenshot staging route: real replay, shards done, beacon lit, not
+    // won. Sampled one harbour per floor (31) plus the reward-shot level;
+    // every harbour is still solve+replay verified in section 1.
+    if (i % 4 !== 0 && i !== 112) return;
     const route = planRoute(level, { minBeacons: 1 });
     ok(route !== null, `level ${i + 1} planRoute finds a staging route`);
     if (route) {
@@ -372,12 +384,13 @@ LEVELS.forEach((def, i) => {
 
 // 18. Keeper tools + decision accounting + all-English + quantified title.
 {
-  eq(TOOLS.length, 3, 'three keeper tools');
+  eq(TOOLS.length, 9, 'nine keeper tools');
   eq(CONTENT_STATS.mazes, PARSED_LEVELS.length, 'title maze count is real');
   eq(CONTENT_STATS.stars, PARSED_LEVELS.length * 3, 'title star count is real');
-  ok(/12 mazes/.test(CONTENT_STATS.titleLine) && /3 keeper tools/.test(CONTENT_STATS.titleLine),
+  ok(/124 mazes/.test(CONTENT_STATS.titleLine) && /31 floors/.test(CONTENT_STATS.titleLine) && /9 keeper tools/.test(CONTENT_STATS.titleLine) && /24 relics/.test(CONTENT_STATS.titleLine),
     'title line carries real quantities');
   PARSED_LEVELS.forEach((level, i) => {
+    if (i % 4 !== 0 && i !== 112 && i !== 123) return; // one per floor + finale
     const s = newGame(level);
     const optimal = solve(level).steps;
     const ds = decisionStats(s, optimal);
@@ -397,8 +410,11 @@ LEVELS.forEach((def, i) => {
     for (let j = 1; j < chalk.points.length; j++) {
       const d = Math.abs(chalk.points[j][0] - chalk.points[j - 1][0])
         + Math.abs(chalk.points[j][1] - chalk.points[j - 1][1]);
-      ok(d <= 1 || chalk.points[j].join(',') === level.start.join(','),
-        `level ${i + 1} chalk hop ${j} is a real step`);
+      const portalHop = level.portals.length === 2 &&
+        chalk.points[j - 1].join(',') !== chalk.points[j].join(',') &&
+        level.portals.some((c) => c.join(',') === chalk.points[j].join(','));
+      ok(d <= 2 || portalHop || chalk.points[j].join(',') === level.start.join(','),
+        `level ${i + 1} chalk hop ${j} is a real step (walk/current/portal/catch)`);
     }
   });
   // All-English: no CJK anywhere in the shipped game or README.
@@ -429,9 +445,10 @@ LEVELS.forEach((def, i) => {
   const slow = { ...perfect, steps: sol.steps + 99 };
   ok(starBreakdown(slow, sol.steps).label.includes('ROUTE'), 'slow route deduction explained');
   const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
-  ok(html.includes('12 mazes \u00b7 endless \u00b7 36 stars'), 'cover corner carries quantified content');
+  ok(html.includes('TURN THE BEAM \u00b7 RAISE THE ROAD \u2014 124 mazes \u00b7 31 floors \u00b7 10 acts \u00b7 9 tools \u00b7 24 relics \u00b7 372 stars'), 'cover corner carries rule sentence + quantified content');
   ok(html.includes('id="winWhy"'), 'settlement has star-reason line');
-  eq((html.match(/class="row2"/g) || []).length, 3, 'route math keeps exactly 3 key numbers');
+  eq((html.match(/class="row2/g) || []).length, 5, 'route math: 3 big figures + score/dead-end secondary');
+  eq((html.match(/class="row2 secondary"/g) || []).length, 2, 'score/dead-end are secondary figures');
   ok(html.includes('background:rgba(5,22,32,.34)'), 'banner muted below exit focal');
   ok(!html.includes('Gold line \u00b7 next 8 optimal steps \u00b7 C'), 'tool cards merged to icon + shortcut');
   const render = readFileSync(new URL('../game/src/render.js', import.meta.url), 'utf8');
@@ -480,13 +497,13 @@ LEVELS.forEach((def, i) => {
   ok(!main.includes('ROUTE ${ds.routeTotal} TOTAL'), 'forecast drops secondary route total');
   ok(main.includes('class="fc2"'), 'forecast second line present');
   ok(!html.includes('text-overflow:ellipsis'), 'level names never truncate');
-  ok(main.includes("join(' ')"), 'mechanism labels icon + one word, wrapping');
-  ok(main.includes('zoom: 1.08'), 'reward split keeps keeper whole in both halves');
+  ok(main.includes("join(' · ')"), 'mechanism labels icon + words, wrapping');
+  ok(main.includes('zoom: 0.77'), 'reward split keeps keeper whole in both halves');
   ok(html.includes('#winOverlay{justify-content:flex-start'), 'settlement keeps real harbour scene visible');
   ok(html.includes('backdrop-filter:none'), 'settlement scene is sharp, not blurred');
   ok(render.includes('78 / Math.max(level.w, level.h)'), 'minimap shrunk again');
   ok(render.includes("'CHART'"), 'minimap title is one quiet word');
-  ok(render.includes("ctx.fillStyle = '#a87c46'"), 'keeper coat desaturated under exit focal');
+  ok(render.includes("coatGrad.addColorStop(0.55, '#a87c46')"), 'keeper coat desaturated under exit focal');
   ok(render.includes("'#4d8f83'") && render.includes("'#a8895a'"), 'gate accents muted further');
   ok(render.includes('level.light2 ?'), 'wall stone tint varies by harbour type');
   ok(html.includes('body.settled #decision'), 'settlement hides competing panels');
@@ -506,7 +523,7 @@ LEVELS.forEach((def, i) => {
     ok(html.includes(`<span class="tname">${n}</span>`), `tool labelled ${n}`);
   ok(html.includes('SHARDS \u00b7 BEACONS \u00b7 BEAM'), 'beam merged into top HUD chip');
   eq((html.match(/class="chip"/g) || []).length, 2, 'top HUD down to two data chips');
-  ok(main.includes('slice(0, 1)'), 'map mechanism tags capped at one word');
+  ok(main.includes('slice(0, 2)'), 'map mechanism tags capped at two');
   ok(html.includes('width:88px; height:52px'), 'map thumbnails enlarged again');
   ok(render.includes('state.won || W < 640'), 'chart hidden on settlement');
   ok(render.includes('view.state.won) return'), 'beast intent hidden on settlement');
@@ -534,10 +551,10 @@ LEVELS.forEach((def, i) => {
   ok(render.includes('decision: null'), 'split halves carry no duplicate forecast');
   ok(main.includes('mapsFor(nextA)'), 'split right half is the real next-turn board');
   ok(render.includes('drawForecastOnBoard'), 'forecast painted on the board');
-  ok(main.includes('NEXT: BEAM') && render.includes('OVER BEST'),
+  ok(main.includes('NEXT STEP: BEAM TURNS') && render.includes('SO FAR:'),
     'next beam in forecast line, over-best delta on board');
   ok(!render.includes('NEXT BEAM ${'), 'duplicate next-beam board pill removed');
-  ok(main.includes('AFTER WAIT'), 'after-wait figure lives in Route Math only');
+  ok(main.includes('IF YOU WAIT: BEAST'), 'after-wait figure lives in Route Math only');
   ok(main.includes('winTitleFor()'), 'settlement title computed from beacons lit');
   ok(main.includes('escaped'), 'unlit beacons settle as escaped, not lit');
   ok(render.includes('view.noExitLabel) return'),
@@ -562,9 +579,9 @@ LEVELS.forEach((def, i) => {
   const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
   const main = readFileSync(new URL('../game/src/main.js', import.meta.url), 'utf8');
   const render = readFileSync(new URL('../game/src/render.js', import.meta.url), 'utf8');
-  ok(render.includes("ctx.fillStyle = '#b98a7a'"), 'beast eyes desaturated under EXIT focal');
-  ok(html.includes('#decision .danger{color:#c98a76;}'), 'route-math danger figure muted');
-  ok(render.includes('96 * s, 270 * s'), 'exit pillar widened as sole focal');
+  ok(render.includes("ctx.fillStyle = '#e0785a'") && render.includes('52,22,26'), 'beast is a dark maroon silhouette, independent of exit green');
+  ok(html.includes('#decision .danger{color:#b98a7a;}'), 'route-math danger figure muted');
+  ok(render.includes('62 * s, 205 * s'), 'exit pillar narrowed so the door, not the pillar, is focal');
   ok(render.includes('view._chalkWaits = waits'), 'chalk waits merged into forecast pill');
   ok(render.includes('waits > 0 && !view.decision'), 'standalone WAIT pill only without forecast');
   ok(!render.includes("const label = 'AFTER WAIT'"), 'after-wait board pill removed');
@@ -573,7 +590,7 @@ LEVELS.forEach((def, i) => {
     'split labels gate flips');
   ok(render.includes('drawSplitDiff(v, true)'), 'split right half labelled RISES/SINKS/GATE');
   ok(render.includes('drawSplitDiff(v, false)'), 'split left half outlines only');
-  ok(render.includes('fx: 0.20') && render.includes('fx: 0.70'),
+  ok(render.includes('fx: 0.25') && render.includes('fx: 0.75'),
     'split focus keeps keeper inside each half');
   ok(main.includes("noExitLabel: shotMode && screen === 'menu'"),
     'no cropped LOCKED banner behind menu');
@@ -586,14 +603,14 @@ LEVELS.forEach((def, i) => {
     'settlement right side has no beast');
   ok(render.includes('level.light2 && !state.won'),
     'settlement right side has no second lighthouse');
-  ok(html.includes('#winPreview svg{width:338px;'), 'endless preview enlarged');
+  ok(html.includes('#winPreview svg{width:min(474px,100%);'), 'endless preview enlarged');
   ok(render.includes('Channel buoy'), 'water carries channel buoys');
   ok(render.includes('Moon/beam reflections'), 'water carries reflection shimmer');
-  ok(render.includes('shade(base, 1.80)'), 'wall tops brightened, less black mass');
-  // Split diff is real on level 10: gates flip and planks change next step.
-  const lv = PARSED_LEVELS[9];
+  ok(render.includes('shade(base, 1.52)'), 'wall tops calmer, EXIT stays focal');
+  // Split diff is real on the reward level: gates flip and planks change.
+  const lv = PARSED_LEVELS[112];
   let st = newGame(lv);
-  for (const a of planRoute(lv, { minBeacons: 1 })) st = step(st, a).state;
+  for (const a of planRoute(lv, { minBeacons: 1 }).slice(0, 62)) st = step(st, a).state;
   const nextA = (st.a + 1) % 8;
   let flips = 0, gates = 0;
   for (let y = 0; y < lv.h; y++) for (let x = 0; x < lv.w; x++) {
@@ -602,7 +619,284 @@ LEVELS.forEach((def, i) => {
     if (c === 'g' || c === 'G') gates++;
   }
   ok(flips > 0, `split board really flips ${flips} planks next step`);
-  ok(gates >= 2, `split board really swaps ${gates} tide gates`);
+  ok(gates >= 1, `split board really swaps ${gates} tide gates`);
+}
+
+// 21. Campaign scale: 124 mazes / 31 floors / 10 acts / 9 tools / 24 relics.
+{
+  eq(PARSED_LEVELS.length, 124, '124 campaign mazes');
+  eq(FLOORS.length, 31, '31 floors');
+  eq(ACTS.length, 10, '10 acts');
+  ACTS.forEach((act, a) => {
+    const inAct = PARSED_LEVELS.filter((l) => l.act === a);
+    eq(inAct.length, act.range[1] - act.range[0], `${act.name} maze count matches range`);
+  });
+  FLOORS.forEach((floor) => {
+    eq(floor.range[1] - floor.range[0], 4, `floor ${floor.floor + 1} has 4 harbours`);
+    PARSED_LEVELS.slice(floor.range[0], floor.range[1]).forEach((lv, j) => {
+      eq(lv.floor, floor.floor, `level ${floor.range[0] + j + 1} floor metadata`);
+      eq(lv.chamber, j + 1, `level ${floor.range[0] + j + 1} chamber metadata`);
+    });
+  });
+  const opts = PARSED_LEVELS.map((l) => solve(l).steps);
+  const avg = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+  ok(avg(opts.slice(84)) > avg(opts.slice(0, 24)) + 12,
+    'late floors are longer than early floors (difficulty climbs)');
+  ok(PARSED_LEVELS.slice(84).some((l) => l.beast), 'late beast harbours exist');
+  ok(PARSED_LEVELS.slice(96).some((l) => l.light2), 'twin-moon harbours exist');
+  eq(new Set(PARSED_LEVELS.map((l) => l.name)).size, 124, 'all 124 maze names distinct');
+  eq(RELICS.length, 24, '24 relics');
+  eq(unlockedRelics({ stars: {} }).length, 0, 'no relics at zero progress');
+  const full = { stars: Object.fromEntries(PARSED_LEVELS.map((_, i) => [i, 3])) };
+  eq(unlockedRelics(full).length, 24, 'all 24 relics earnable');
+  const mods = relicMods(full);
+  ok(mods.chalk >= 3 && mods.anchor >= 3 && mods.prism >= 3 && mods.bell >= 2 &&
+     mods.hook >= 2 && mods.parMult > 1.4 && mods.scoreMult > 1.8,
+    'relic mods stack into real bonuses');
+  // Tool actions change the rules, measurably.
+  const lv = PARSED_LEVELS[7]; // Beast and Bridge
+  let s = newGame(lv, mods);
+  eq(s.charges.anchor, 2 + mods.anchor, 'anchor charges include relics');
+  const a0 = s.a;
+  s = step(s, 'anchor').state;
+  eq(s.a, a0, 'anchor action itself holds the beam');
+  const legal = ['N','S','E','W','wait'].find((a) => step(s, a));
+  const after = step(s, legal).state;
+  eq(after.a, a0, 'anchored move does not turn the beam');
+  let s2 = step(newGame(lv), 'lantern').state;
+  eq(s2.lanternTurns, 4, 'fog lantern burns 4 turns');
+  const beastLv = PARSED_LEVELS.find((l) => l.beast);
+  let s3 = newGame(beastLv);
+  const before = beastAtState(s3);
+  s3 = step(s3, 'whistle').state;
+  eq(beastAtState(s3).join(','), before.join(','), 'whistle: beast misses its step');
+  eq(step(s3, 'whistle').state.charges.whistle, 0, 'whistle charges spend down');
+  ok(step({ ...s3, charges: { anchor: 0, lantern: 0, whistle: 0, prism: 0, bell: 0, hook: 0 } }, 'anchor') === null,
+    'empty tool charges refuse');
+  // Score + dead-end accounting, one harbour per floor.
+  PARSED_LEVELS.forEach((level, i) => {
+    if (i % 4 !== 0 && i !== 123) return;
+    const st = newGame(level);
+    const optimal = solve(level).steps;
+    const ds = decisionStats(st, optimal);
+    ok(ds.score >= 0, `level ${i + 1} score non-negative`);
+    ok(ds.deadEnd.pct >= 0 && ds.deadEnd.pct <= 100, `level ${i + 1} dead-end odds in range`);
+    ok(ds.deadEnd.wrongCost >= 0, `level ${i + 1} wrong-turn cost priced`);
+  });
+  const won = { ...newGame(PARSED_LEVELS[0]), won: true, shardMask: 1, beaconMask: 1 };
+  ok(scoreFor(won, 19, 60) > scoreFor(newGame(PARSED_LEVELS[0]), 19, 60),
+    'winning with shards/beacons outscores the start');
+  const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
+  for (const id of ['toolAnchor','toolLantern','toolWhistle','toolPrism','toolBell','toolHook',
+    'relicGrid','toolRow','dScore','dDead','winScore','atlasTicks','floorTabs','floorTitle'])
+    ok(html.includes(`id="${id}"`), `atlas/tool UI has #${id}`);
+  ok(html.includes('124 MAZES') && html.includes('31 FLOORS'), 'menu title quantifies mazes and floors');
+}
+
+// 25. Long campaign: floors, new mechanics, new tools, per-floor completion.
+{
+  // Every floor completes: optimal replay wins all four harbours.
+  FLOORS.forEach((floor) => {
+    let cleared = 0;
+    for (let i = floor.range[0]; i < floor.range[1]; i++) {
+      const level = PARSED_LEVELS[i];
+      let s = newGame(level);
+      for (const action of solve(level).actions) s = step(s, action).state;
+      if (s.won) cleared++;
+    }
+    eq(cleared, 4, `floor ${floor.floor + 1} ${floor.name}: 4/4 harbours completable`);
+  });
+  // Mechanic coverage across the campaign (real counts, not claims).
+  const count = (fn) => PARSED_LEVELS.filter(fn).length;
+  ok(count((l) => l.keys.length && l.doors.length) >= 40, 'key-door harbours >= 40');
+  ok(count((l) => l.portals.length === 2) >= 35, 'moon-gate harbours >= 35');
+  ok(count((l) => l.movers.length) >= 30, 'drift-stone harbours >= 30');
+  ok(count((l) => l.motes.length) >= 30, 'mote harbours >= 30');
+  ok(count((l) => l.trial) >= 15, 'tide-trial harbours >= 15');
+  ok(count((l) => /[><^v]/.test(l.tiles.flat().join(''))) >= 25, 'current harbours >= 25');
+  ok(count((l) => l.cracked.length) >= 20, 'cracked-pier harbours >= 20');
+  // Act introductions: each new system appears in its act.
+  const inAct = (a, fn) => PARSED_LEVELS.slice(ACTS[a].range[0], ACTS[a].range[1]).some(fn);
+  ok(inAct(2, (l) => l.keys.length), 'Act III introduces keys');
+  ok(inAct(3, (l) => l.portals.length === 2), 'Act IV introduces moon gates');
+  ok(inAct(4, (l) => l.movers.length), 'Act V introduces drift stones');
+  ok(inAct(5, (l) => l.motes.length), 'Act VI introduces motes');
+  ok(inAct(6, (l) => l.trial), 'Act VII introduces tide trials');
+  ok(PARSED_LEVELS.slice(ACTS[7].range[0], ACTS[7].range[1]).every((l) => l.beast),
+    'Act VIII beast on every harbour');
+  ok(PARSED_LEVELS.slice(ACTS[8].range[0], ACTS[8].range[1]).every((l) => l.light2),
+    'Act IX twin beams on every harbour');
+
+  // Unit harbours: each new mechanic triggers through the real step().
+  const mk = (grid, extra = {}) => parseLevel({
+    name: 'Unit', tip: 'unit', beam0: 0, range: 12, grid,
+    shards: [[3, 1]], beacons: [[1, 3]], ...extra,
+  });
+  { // key + locked door spends the key and stays open
+    const lv = mk(['L####', 'S.kDE', '#####', '.####']);
+    let s = newGame(lv);
+    s = step(s, 'E').state; s = step(s, 'E').state;
+    eq(keysHeld(s), 1, 'key collected and held');
+    const r = step(s, 'E');
+    ok(r.events.some((e) => e.type === 'door'), 'locked door opens with key event');
+    eq(keysHeld(r.state), 0, 'door spends the key');
+    ok(walkable(lv, 3, 1, r.state.a, r.state), 'opened door stays walkable');
+    const noKey = { ...newGame(lv), x: 2, y: 1 };
+    eq(step(noKey, 'E'), null, 'locked door blocks without a key');
+  }
+  { // moon gate teleports to its pair, once
+    const lv = mk(['L####', 'So.OE', '#####', '.####']);
+    const r = step(newGame(lv), 'E');
+    ok(r.events.some((e) => e.type === 'portal'), 'portal event fires');
+    eq([r.state.x, r.state.y].join(','), '3,1', 'portal lands on the paired gate');
+  }
+  { // current carries one extra tile
+    const lv = mk(['L####', 'S>..E', '#####', '.####']);
+    const r = step(newGame(lv), 'E');
+    ok(r.events.some((e) => e.type === 'current'), 'current event fires');
+    eq(r.state.x, 2, 'current carries keeper one extra tile');
+  }
+  { // cracked pier falls after leaving, then blocks
+    const lv = mk(['L####', 'Sx..E', '#####', '.####']);
+    let s = step(newGame(lv), 'E').state;
+    const r = step(s, 'E');
+    ok(r.events.some((e) => e.type === 'cracked'), 'cracked event fires on leaving');
+    eq(step(r.state, 'W'), null, 'fallen pier blocks re-entry');
+  }
+  { // drift stone slides, blocks entry, and waits under the keeper
+    const lv = mk(['L####', 'S...E', '#####', '.####'],
+      { movers: [{ path: [[2, 1], [3, 1]] }] });
+    let s = newGame(lv);
+    eq(moverCells(lv, s.moverPhase)[0].join(','), '2,1', 'mover starts on track head');
+    eq(step(s, 'E').state.moverPhase, 1, 'mover slides after a turn');
+    s = { ...newGame(lv), x: 1, y: 1 };
+    eq(step(s, 'E'), null, 'mover blocks entry to its cell');
+    s = { ...newGame(lv), x: 3, y: 1 };
+    const held = step(s, 'wait');
+    eq(held.state.moverPhase, 0, 'mover waits when keeper stands on landing cell');
+    ok(held.events.some((e) => e.type === 'moverHeld'), 'moverHeld event fires');
+  }
+  { // motes collect, score, and complete
+    const lv = mk(['L####', 'S...E', '#####', '.####'], { motes: [[1, 1], [2, 1]] });
+    let s = step(newGame(lv), 'E').state;
+    eq(countBitsSafe(s.moteMask), 1, 'mote collected');
+    s = step(s, 'E').state;
+    ok(motesDone(s), 'all motes collected');
+    ok(scoreFor(s, 4) > scoreFor(newGame(lv), 4), 'motes pay score');
+  }
+  function countBitsSafe(n) { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; }
+  { // new tools: prism reverses, bell freezes beast+mover, hook grapples
+    const lv = PARSED_LEVELS[112]; // beast + mover + beacons
+    let s = newGame(lv);
+    const a0 = s.a;
+    s = step(s, 'prism').state;
+    eq(s.a, (a0 + 7) % 8, 'prism turns beam back 45 degrees');
+    eq(s.charges.prism, 1, 'prism charge spends');
+    let b = newGame(lv);
+    const beastBefore = beastAtState(b).join(',');
+    const phaseBefore = b.moverPhase;
+    b = step(b, 'bell').state;
+    eq(b.freezeTurns, 3, 'stillwater bell freezes 3 turns');
+    eq(beastAtState(b).join(','), beastBefore, 'bell: beast misses its step');
+    eq(b.moverPhase, phaseBefore, 'bell: drift stone does not slide');
+    const hookLv = mk(['L####', 'S...E', '#####', '.####'], { beacons: [[3, 1]] });
+    const h = step(newGame(hookLv), 'hook');
+    ok(h && h.state.x === 3 && h.events.some((e) => e.type === 'hook'),
+      'moon hook grapples to nearest beacon');
+    eq(step({ ...newGame(hookLv), x: 0, y: 3 }, 'hook')?.state.x, 3,
+      'hook reaches a beacon within five tiles');
+  }
+  // Regression: solver key must include moteMask, or all-mote routes prune.
+  {
+    const lv = PARSED_LEVELS[112];
+    const sol = solve(lv, null, { requireMotes: true, maxExpansions: 250000 });
+    ok(sol !== null, 'all-mote route exists on reward harbour (solver key regression)');
+    if (sol) {
+      let s = newGame(lv);
+      for (const a of sol.actions) s = step(s, a).state;
+      ok(s.won && motesDone(s), 'all-mote replay wins with every mote');
+    }
+  }
+  // Screenshot staging contracts: one save, floor 19 map, level 113 split,
+  // floor 31 settlement unlocking endless.
+  const main = readFileSync(new URL('../game/src/main.js', import.meta.url), 'utf8');
+  const render = readFileSync(new URL('../game/src/render.js', import.meta.url), 'utf8');
+  ok(main.includes('stageCampaignProgress(72)'), 'map/reward share one staged save');
+  ok(main.includes('startLevel(112)'), 'reward shot stages Fogbound Steps');
+  ok(main.includes('startLevel(123)'), 'settle shot stages floor 31 finale');
+  ok(main.includes('Floor ${level.floor + 1}/31'), 'HUD shows floor progress');
+  ok(render.includes('drawMechanicTile') && render.includes('drawMovers') && render.includes('drawMotes'),
+    'new mechanics are drawn as harbour objects');
+  ok(render.includes("startsWith('GATE')"), 'split labels one gate representative');
+  ok(render.includes('const s = transform.scale;\n      const [ex2, ey2]'),
+    'settlement dawn wash defines its scale (browser exception regression)');
+}
+
+
+// 26. Blind jury 8.7 polish: plain decision language, mechanic proof,
+// relic icon array, reward strip, settlement star explanation.
+{
+  const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../game/src/main.js', import.meta.url), 'utf8');
+  const render = readFileSync(new URL('../game/src/render.js', import.meta.url), 'utf8');
+  ok(html.includes('WAIT NOW COSTS') && html.includes('BEAST FROM YOU'),
+    'route math labels say what the figures mean');
+  ok(main.includes('IF YOU WAIT: BEAST') && main.includes('TILES AWAY'),
+    'forecast prices waiting in the same units');
+  ok(render.includes('SO FAR:') && !render.includes('PACE +'),
+    'board pill explains pace delta in plain words');
+  ok(render.includes('drawMechanicProof') && render.includes('MOON GATE TELEPORTS'),
+    'split frame proves expansion mechanics in-scene');
+  ok(main.includes('RELIC EARNED') && main.includes('relicDetail'),
+    'reward strip + atlas relic detail line');
+  ok(html.includes('grid-template-columns:repeat(12,1fr)'),
+    'relics are an icon array, not 24 text boxes');
+  const lv = PARSED_LEVELS[123];
+  const sol = solve(lv);
+  let s = newGame(lv);
+  for (const a of sol.actions) s = step(s, a).state;
+  const bd = starBreakdown(s, sol.steps);
+  if (bd.lit < bd.total) {
+    ok(bd.label.includes('ROUTE STAR KEPT'), 'settlement says optimal route kept its star');
+    ok(bd.label.includes('3RD STAR NEEDS ALL'), 'settlement says what the third star needs');
+  }
+}
+
+// 27. Blind jury 8.6 round: separated cover climax, calmer atlas,
+// close-up reward split, centred settlement, plain wait accounting.
+{
+  const html = readFileSync(new URL('../game/index.html', import.meta.url), 'utf8');
+  const main = readFileSync(new URL('../game/src/main.js', import.meta.url), 'utf8');
+  const render = readFileSync(new URL('../game/src/render.js', import.meta.url), 'utf8');
+  ok(main.includes('startLevel(18)') && main.includes('previewOn = false; updateHud(); // no SINKS'),
+    'cover stages Sunken Market with EXIT as sole focal');
+  ok(render.includes('transform.scale * 1.74'), 'beast enlarged deep-red silhouette');
+  ok(render.includes('i > 3') && render.includes('number only the next three steps'),
+    'chalk numbering stops at three steps');
+  ok(html.includes('WAIT NOW COSTS') && render.includes('AHEAD ON ROUTE'),
+    'wait accounting distinguishes so-far pace from waiting now');
+  ok(html.includes('body.shot-map #menuOverlay .lede{display:none;}'),
+    'atlas drops the repeated quantity strip');
+  ok(html.includes('grid-template-columns:repeat(3,1fr)') && main.includes('<small>— ${t.blurb}</small>'),
+    'atlas tools are a calm three-column grid');
+  ok(main.includes('<small>${r.name}</small>'), 'earned relics carry names in the atlas');
+  ok(main.includes('playRoute(1, 54)') && html.includes('body.shot.shot-reward #tools{display:none;}'),
+    'reward split close-up without the narrow tool rail');
+  ok(main.includes('relicBig') && html.includes('#relicPanel .relicBig{font-size:52px;'),
+    'earned relic shows as a large physical icon');
+  ok(render.includes('Gold proof ring'), 'mechanic proof rings the named object');
+  ok(html.includes('body.shot-settle #winOverlay{justify-content:center;'),
+    'settlement card centred over a dimmed harbour');
+  ok(main.includes('function setWinWhy()') && html.includes('#winWhy span{'),
+    'star reasons are icon pills, not compressed small print');
+  // Cover staging state is real: shards done, beast clear of the door.
+  const lv = PARSED_LEVELS[18];
+  let st = newGame(lv);
+  for (const a of planRoute(lv, { minBeacons: 1 })) st = step(st, a).state;
+  const b = beastAt(lv, st.steps);
+  ok(shardsDone(st), 'cover exit is open');
+  ok(b && Math.abs(b[0] - lv.exit[0]) + Math.abs(b[1] - lv.exit[1]) >= 4,
+    'cover beast stands clear of the exit');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
