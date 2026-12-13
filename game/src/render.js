@@ -44,17 +44,24 @@ export function createRenderer(canvas) {
     // span ~82-87% of a 1280px frame instead of ~70%, with the tower
     // finial, exit label, minimap and tip bar all still in frame.
     const isoW = (level.w + level.h) * (TW / 2);
-    const headroom = 138; // lighthouse tower + roof above tile (0,0)
+    const headroom = 116; // lighthouse tower + roof above tile (0,0)
     const isoH = (level.w + level.h - 2) * (TH / 2) + headroom + 18;
     const narrow = W < 640; // HUD wraps to two rows on phones
-    const topReserve = narrow ? 104 : 66;
-    const bottomReserve = narrow ? 44 : 30;
+    const topReserve = narrow ? 104 : 40;
+    const bottomReserve = narrow ? 44 : -14; // crop empty water, board fills frame
     const availH = Math.max(200, H - topReserve - bottomReserve);
-    const scale = Math.min((W * 0.99) / isoW, availH / isoH);
+    const zoom = view?.focus?.zoom || (narrow ? 1.02 : 1.055);
+    const scale = Math.min((W * 1.02) / isoW, availH / isoH) * zoom;
     transform.scale = scale;
     // Centre the diamond: grid centre projects to ((w-h)/2*TW/2, (w+h)/2*TH/2).
     transform.ox = W / 2 - ((level.w - level.h) / 2) * (TW / 2) * scale;
     transform.oy = topReserve + headroom * scale + Math.max(0, (availH - isoH * scale) / 2);
+    if (view?.focus) {
+      // Close-up staging: put the focus tile at 56% x 54% of frame.
+      const [fx, fy] = proj(view.focus.x, view.focus.y, 18);
+      transform.ox += W * (view.focus.fx ?? 0.56) - fx;
+      transform.oy += H * (view.focus.fy ?? 0.54) - fy;
+    }
   }
 
   function diamond(cx, cy, s, shrink = 0) {
@@ -115,17 +122,47 @@ export function createRenderer(canvas) {
     }
     ctx.globalAlpha = 1;
     // Moon with halo
-    const mx = W * 0.74, my = H * 0.15;
+    const mx = W * 0.86, my = H * 0.11;
     const halo = ctx.createRadialGradient(mx, my, 4, mx, my, 90);
-    halo.addColorStop(0, 'rgba(240,246,255,0.35)');
+    halo.addColorStop(0, 'rgba(240,246,255,0.16)');
     halo.addColorStop(1, 'rgba(240,246,255,0)');
     ctx.fillStyle = halo;
     ctx.fillRect(mx - 90, my - 90, 180, 180);
-    ctx.fillStyle = '#eef3f8';
-    ctx.beginPath(); ctx.arc(mx, my, 21, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(220,232,242,0.55)';
+    ctx.beginPath(); ctx.arc(mx, my, 15, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = 'rgba(180,195,210,0.5)';
     ctx.beginPath(); ctx.arc(mx - 7, my - 4, 4, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(mx + 6, my + 7, 3, 0, Math.PI * 2); ctx.fill();
+    // Harbour town silhouette fills the sky band: rooftops + lit windows.
+    ctx.fillStyle = 'rgba(7,24,36,0.85)';
+    for (let i = 0; i < 26; i++) {
+      const bx = (W / 26) * i + hash(i, 51) * 18, bw = 26 + hash(i, 52) * 40;
+      const bh = 34 + hash(i, 53) * 74, by = H * 0.40;
+      ctx.fillRect(bx, by - bh, bw, bh);
+      ctx.beginPath(); ctx.moveTo(bx - 3, by - bh); ctx.lineTo(bx + bw / 2, by - bh - 13); ctx.lineTo(bx + bw + 3, by - bh); ctx.closePath(); ctx.fill();
+      for (let wy = 0; wy < 4; wy++) for (let wx = 0; wx < 3; wx++) {
+        if (hash(i * 7 + wx, wy + 60) > 0.45) {
+          ctx.fillStyle = 'rgba(255,205,120,0.48)';
+          ctx.fillRect(bx + 5 + wx * (bw / 3), by - bh + 8 + wy * 16, 4, 5);
+          ctx.fillStyle = 'rgba(7,24,36,0.85)';
+        }
+      }
+    }
+    // Lantern strings sagging across the top corners.
+    for (const [x0, x1, sag] of [[-20, W * 0.42, 46], [W * 0.58, W + 20, 52]]) {
+      ctx.strokeStyle = 'rgba(180,210,230,0.35)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(x0, 58);
+      ctx.quadraticCurveTo((x0 + x1) / 2, 58 + sag * 2, x1, 58); ctx.stroke();
+      for (let i = 1; i < 9; i++) {
+        const f = i / 9, lx = x0 + (x1 - x0) * f;
+        const ly = 58 + sag * 2 * 2 * f * (1 - f) + 7;
+        const sway = reduce ? 0 : Math.sin(t * 1.3 + i * 1.7) * 2;
+        ctx.fillStyle = i % 2 ? 'rgba(201,154,85,0.40)' : 'rgba(176,106,88,0.36)';
+        ctx.beginPath(); ctx.ellipse(lx + sway, ly, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(255,220,160,0.28)';
+        ctx.beginPath(); ctx.ellipse(lx + sway, ly, 2.2, 3.4, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     // Distant headlands
     ctx.fillStyle = 'rgba(10,32,46,0.55)';
     ctx.beginPath();
@@ -139,6 +176,21 @@ export function createRenderer(canvas) {
 
   function drawWater(t, reduce) {
     const s = transform.scale;
+    // Moon/beam reflections: broken vertical shimmer on the harbour plane,
+    // so open water reads as water, not a dark void under the board.
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 46; i++) {
+      const gx = hash(i, 131) * (view.level.w + 8) - 4;
+      const gy = hash(i, 137) * (view.level.h + 8) - 4;
+      const [px, py] = proj(gx, gy, -14);
+      if (px < -30 || px > W + 30 || py < H * 0.36 || py > H + 16) continue;
+      const wob = reduce ? 0 : Math.sin(t * 1.4 + i * 2.1) * 3 * s;
+      const len = (10 + hash(i, 139) * 26) * s;
+      ctx.strokeStyle = `rgba(150,205,230,${0.05 + hash(i, 141) * 0.10})`;
+      ctx.lineWidth = (1.6 + hash(i, 143) * 2.2) * s; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(px + wob, py); ctx.lineTo(px + wob + len * 0.22, py + len * 0.30); ctx.stroke();
+    }
+    ctx.restore();
     // Wave dashes scattered over the harbour plane, denser near the board.
     ctx.lineWidth = Math.max(1, 1.4 * s);
     for (let i = 0; i < 130; i++) {
@@ -165,6 +217,22 @@ export function createRenderer(canvas) {
     const key = x + ',' + y;
     if (c === '~') {
       // Sparse ripple rings, so open water stays calm.
+      if (hash(x, y, 149) > 0.90) {
+        // Channel buoy: muted rust cap, white band, ripple collar.
+        const [bx, by] = proj(x, y, -12);
+        const bobB = view.reduce ? 0 : Math.sin(t * 1.8 + x * 2.3 + y) * 1.8 * s;
+        ctx.strokeStyle = 'rgba(170,215,238,0.30)'; ctx.lineWidth = 1.4 * s;
+        ctx.beginPath(); ctx.ellipse(bx, by + 4 * s, 15 * s, 6 * s, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#8a5a4c';
+        ctx.beginPath(); ctx.moveTo(bx - 7 * s, by + 3 * s + bobB); ctx.lineTo(bx + 7 * s, by + 3 * s + bobB);
+        ctx.lineTo(bx + 3.4 * s, by - 9 * s + bobB); ctx.lineTo(bx - 3.4 * s, by - 9 * s + bobB);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = 'rgba(235,242,248,0.75)';
+        ctx.fillRect(bx - 5.2 * s, by - 3.4 * s + bobB, 10.4 * s, 2.6 * s);
+        ctx.fillStyle = 'rgba(255,205,130,0.55)';
+        ctx.beginPath(); ctx.arc(bx, by - 12 * s + bobB, 2.2 * s, 0, Math.PI * 2); ctx.fill();
+        return;
+      }
       if (hash(x, y, 55) > 0.52) {
         const [cx, cy] = proj(x, y, -13);
         ctx.strokeStyle = 'rgba(150,205,230,0.13)';
@@ -188,10 +256,26 @@ export function createRenderer(canvas) {
       }
       if (touchesPath) {
         const hgt = 30 + hash(x, y, 9) * 7;
-        const base = lit ? '#4c5c66' : '#2f3f49';
-        const [cx, cy] = block(x, y, hgt, hgt + 12, shade(base, 1.38), shade(base, 0.66), shade(base, 0.88), 1.5);
+        // Environment tint: twin-beam harbours run cooler teal, beast
+        // harbours warmer slate — the 12 mazes are not one grey re-skin.
+        // Four harbour families with genuinely different hues: twin-beam
+        // teal, beast warm slate, fog moss-green, plain harbour blue —
+        // plus a name-hash pick so neighbours never share a palette.
+        const families = [
+          ['#1f5f6e', '#1a5262', '#276b7a'], // twin-beam teal
+          ['#6e6172', '#625668', '#7a6d7e'], // beast plum slate
+          ['#3d5c4a', '#34503f', '#466854'], // fog moss
+          ['#2f5a7a', '#28506c', '#386886'], // harbour blue
+        ];
+        const fam = level.light2 ? 0 : level.beast ? 1
+          : /Fog|Channel/.test(level.name) ? 2
+          : [...level.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 2 ? 3 : 2;
+        const env = families[fam];
+        const tone = env[Math.floor(hash(x, y, 5) * 3) % 3];
+        const base = lit ? tone : shade(tone, 0.94);
+        const [cx, cy] = block(x, y, hgt, hgt + 12, shade(base, 1.80), shade(base, 0.78), shade(base, 1.0), 1.5);
         // Stone courses + staggered joints on both side faces.
-        ctx.strokeStyle = 'rgba(12,24,32,0.45)';
+        ctx.strokeStyle = 'rgba(10,20,28,0.62)';
         ctx.lineWidth = 1.1 * s;
         const hw = (TW / 2 - 1.5) * s, hh = (TH / 2 - 0.75) * s;
         for (const f of [0.34, 0.67]) {
@@ -209,10 +293,26 @@ export function createRenderer(canvas) {
           ctx.lineTo(jx, jy + (hgt + 12) * 0.67 * s);
           ctx.stroke();
         }
+        // Cap slab seams: cross joints so tops read as cut stone, not clay.
+        ctx.strokeStyle = 'rgba(8,18,26,0.5)'; ctx.lineWidth = 1.2 * s;
+        ctx.beginPath();
+        ctx.moveTo(cx - hw * 0.55, cy - hh * 0.45); ctx.lineTo(cx + hw * 0.55, cy + hh * 0.45);
+        ctx.moveTo(cx + hw * 0.55, cy - hh * 0.45); ctx.lineTo(cx - hw * 0.55, cy + hh * 0.45);
+        ctx.stroke();
         // Cap stones: a lighter rim diamond + moss in the joints.
-        ctx.strokeStyle = lit ? 'rgba(255,233,190,0.55)' : 'rgba(190,215,230,0.35)';
-        ctx.lineWidth = 1.6 * s;
+        ctx.strokeStyle = lit ? 'rgba(255,240,205,0.52)' : 'rgba(200,228,245,0.38)';
+        ctx.lineWidth = 2.1 * s;
         diamond(cx, cy, s, 2.5); ctx.stroke();
+        // Bright top-left arris + a weather crack down one face.
+        ctx.strokeStyle = 'rgba(235,246,252,0.75)'; ctx.lineWidth = 1.6 * s;
+        ctx.beginPath(); ctx.moveTo(cx - hw, cy); ctx.lineTo(cx, cy - hh); ctx.stroke();
+        if (hash(x, y, 66) > 0.45) {
+          ctx.strokeStyle = 'rgba(10,20,28,0.55)'; ctx.lineWidth = 1.2 * s;
+          const kx = cx + (hash(x, y, 67) - 0.5) * hw;
+          ctx.beginPath(); ctx.moveTo(kx, cy + hh * 0.4);
+          ctx.lineTo(kx + 4 * s, cy + hh + (hgt * 0.3) * s);
+          ctx.lineTo(kx - 2 * s, cy + hh + (hgt * 0.62) * s); ctx.stroke();
+        }
         if (hash(x, y, 21) > 0.5) {
           ctx.fillStyle = lit ? 'rgba(110,160,110,0.75)' : 'rgba(70,110,80,0.7)';
           for (let i = 0; i < 3; i++) {
@@ -221,8 +321,37 @@ export function createRenderer(canvas) {
             ctx.beginPath(); ctx.ellipse(gx, gy, 4.6 * s, 2.2 * s, 0, 0, Math.PI * 2); ctx.fill();
           }
         }
+        // Moss drips running down the face from the cap joints.
+        ctx.strokeStyle = lit ? 'rgba(96,150,96,0.55)' : 'rgba(70,115,80,0.5)';
+        ctx.lineWidth = 2.4 * s;
+        for (let i = 0; i < 3; i++) {
+          if (hash(x, y, 100 + i) < 0.45) continue;
+          const mx2 = cx + (hash(x, y, 104 + i) - 0.5) * hw * 1.5;
+          const my2 = cy + hh * (1 - Math.abs(mx2 - cx) / hw) + 2 * s;
+          ctx.beginPath(); ctx.moveTo(mx2, my2);
+          ctx.quadraticCurveTo(mx2 + 2 * s, my2 + hgt * 0.3 * s, mx2 - 1 * s, my2 + hgt * (0.45 + hash(x, y, 108 + i) * 0.3) * s);
+          ctx.stroke();
+        }
+        // Brick speckle, moss drips and rare warm window slits.
+        for (let i = 0; i < 11; i++) {
+          const sx = cx + (hash(x, y, 80 + i) - 0.5) * TW * 0.72 * s;
+          const sy = cy + hash(x, y, 90 + i) * (hgt + 8) * s;
+          ctx.fillStyle = i % 3 ? 'rgba(230,242,250,0.10)' : 'rgba(90,140,95,0.28)';
+          ctx.fillRect(sx, sy, 3.4 * s, 1.7 * s);
+        }
+        if (hash(x, y, 71) > 0.80) {
+          const wx = cx + (hash(x, y, 72) - 0.5) * TW * 0.42 * s;
+          const wy = cy + (hgt * 0.38) * s;
+          ctx.save(); ctx.globalCompositeOperation = 'lighter';
+          const wg = ctx.createRadialGradient(wx, wy, 1, wx, wy, 15 * s);
+          wg.addColorStop(0, 'rgba(255,190,90,0.55)'); wg.addColorStop(1, 'rgba(255,190,90,0)');
+          ctx.fillStyle = wg; ctx.fillRect(wx - 15 * s, wy - 15 * s, 30 * s, 30 * s); ctx.restore();
+          ctx.fillStyle = '#ffca6a'; ctx.fillRect(wx - 2.2 * s, wy - 4.5 * s, 4.4 * s, 9 * s);
+          ctx.strokeStyle = 'rgba(20,32,40,0.8)'; ctx.lineWidth = 1 * s;
+          ctx.strokeRect(wx - 2.2 * s, wy - 4.5 * s, 4.4 * s, 9 * s);
+        }
         // A harbour lantern post on a few wall corners, warm against stone.
-        if (hash(x, y, 63) > 0.86) {
+        if (hash(x, y, 63) > 0.92) {
           ctx.fillStyle = '#2e3c44';
           ctx.fillRect(cx - 1.6 * s, cy - 17 * s, 3.2 * s, 17 * s);
           ctx.save();
@@ -280,7 +409,7 @@ export function createRenderer(canvas) {
     }
     if (c === '.') {
       const warm = lit ? 1.18 : 0.82;
-      const top = shade((x + y) % 2 ? '#7d8b91' : '#6b7a81', warm * (0.95 + hash(x, y, 4) * 0.10));
+      const top = shade((x + y) % 2 ? '#b3a58d' : '#9c8d74', warm * (0.95 + hash(x, y, 4) * 0.10)); // warm stone floors
       const [cx, cy] = block(x, y, 10, 24, top, shade('#3c4a52', warm), shade('#4c5c64', warm), 1);
       // Stone seams + wet sheen in the beam.
       ctx.strokeStyle = 'rgba(20,32,40,0.35)';
@@ -342,7 +471,7 @@ export function createRenderer(canvas) {
       }
     } else if (c === 'g' || c === 'G') {
       const open = gateOpen.get(key) ?? ((c === 'g') === (state.a % 2 === 0) ? 1 : 0);
-      const accent = c === 'g' ? '#2dd4bf' : '#f5a623';
+      const accent = c === 'g' ? '#4d8f83' : '#a8895a';
       const [cx, cy] = block(x, y, 4, 18, shade('#54626a', lit ? 1.15 : 0.85), '#36444c', '#43535c', 2);
       // Two posts + sluice bars that sink when open.
       const postH = 34 * s;
@@ -375,10 +504,15 @@ export function createRenderer(canvas) {
         ctx.fillStyle = 'rgba(8,26,39,0.35)';
         ctx.fillRect(cx - TW * 0.30 * s, barTop + barH * 0.45, TW * 0.60 * s, 3.4 * s);
       }
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
-      ctx.font = `700 ${11 * s}px system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(235,242,248,0.55)';
+      ctx.font = `700 ${10 * s}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(open > 0.5 ? 'OPEN' : 'SHUT', cx, cy + 16 * s);
+      ctx.fillText(open > 0.5 ? 'OPEN' : 'OPENS IN 1', cx, cy + 16 * s);
+      // Progress ring on the sign disc: arc = how open the sluice is.
+      ctx.strokeStyle = accent; ctx.lineWidth = 2.6 * s;
+      ctx.beginPath();
+      ctx.arc(cx, cy - postH - 6 * s, 8 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.04, open));
+      ctx.stroke();
     }
     // Fog veil over unlit tiles (thins in the beam).
     if (fogA > 0.05 && c !== '~') {
@@ -558,12 +692,14 @@ export function createRenderer(canvas) {
     if (unlocked) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const pulse = view.reduce ? 0.5 : 0.42 + 0.14 * Math.sin(t * 2.6);
+      const pulse = view.reduce ? 0.62 : 0.55 + 0.16 * Math.sin(t * 2.6);
       const grad = ctx.createLinearGradient(cx, cy - 150 * s, cx, cy);
-      grad.addColorStop(0, 'rgba(255,217,138,0)');
-      grad.addColorStop(1, `rgba(255,217,138,${pulse})`);
+      grad.addColorStop(0, 'rgba(60,255,170,0)');
+      grad.addColorStop(1, `rgba(60,255,170,${pulse + 0.30})`);
       ctx.fillStyle = grad;
-      ctx.fillRect(cx - 17 * s, cy - 165 * s, 34 * s, 165 * s);
+      ctx.fillRect(cx - 48 * s, cy - 270 * s, 96 * s, 270 * s);
+      ctx.fillStyle = `rgba(190,255,225,${pulse * 0.55})`;
+      ctx.fillRect(cx - 17 * s, cy - 270 * s, 34 * s, 270 * s);
       ctx.restore();
     }
     if (unlocked && !view.reduce) {
@@ -589,7 +725,7 @@ export function createRenderer(canvas) {
     ctx.quadraticCurveTo(cx, cy - h * 1.12, cx + w / 2, cy - h * 0.62);
     ctx.lineTo(cx + w / 2, cy);
     ctx.closePath(); ctx.fill();
-    ctx.fillStyle = unlocked ? '#ffca6a' : '#3a2c1c';
+    ctx.fillStyle = unlocked ? '#3dffb0' : '#3a2c1c';
     ctx.beginPath();
     ctx.moveTo(cx - w * 0.32, cy);
     ctx.lineTo(cx - w * 0.32, cy - h * 0.58);
@@ -620,22 +756,24 @@ export function createRenderer(canvas) {
   // Exit label with a dark pill, drawn after towers/actors so the second
   // lighthouse can never occlude it — the goal must always read clearly.
   function drawExitLabel() {
+    if (view.state.won || view.noExitLabel) return; // settlement/split: no exit tag
     const { level, state } = view;
     const s = transform.scale;
     const unlocked = state.shardMask === (1 << level.shards.length) - 1;
     const [cx, cy] = proj(level.exit[0], level.exit[1], 10);
     const text = unlocked ? 'EXIT — OPEN' : 'LOCKED — NEED SHARDS';
-    ctx.font = `800 ${12 * s}px system-ui, sans-serif`;
+    ctx.font = `900 ${16 * s}px system-ui, sans-serif`;
     const w = ctx.measureText(text).width + 18 * s;
-    ctx.fillStyle = unlocked ? 'rgba(20,70,50,0.88)' : 'rgba(8,26,39,0.88)';
+    ctx.fillStyle = unlocked ? 'rgba(6,120,70,0.95)' : 'rgba(8,26,39,0.88)';
     ctx.strokeStyle = unlocked ? 'rgba(120,255,190,0.8)' : 'rgba(255,217,138,0.75)';
     ctx.lineWidth = 1.2 * s;
+    const labelY = Math.min(cy + 8 * s, H - 58);
     ctx.beginPath();
-    ctx.roundRect(cx - w / 2, cy + 8 * s, w, 20 * s, 9 * s);
+    ctx.roundRect(cx - w / 2, labelY, w, 23 * s, 10 * s);
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = unlocked ? '#b8ffd8' : '#ffe2a0';
     ctx.textAlign = 'center';
-    ctx.fillText(text, cx, cy + 22.5 * s);
+    ctx.fillText(text, cx, labelY + 16.5 * s);
   }
 
   function drawShard(x, y, t, collected) {
@@ -672,7 +810,7 @@ export function createRenderer(canvas) {
   }
 
   function drawBeacon(x, y, t, lit) {
-    const s = transform.scale;
+    const s = transform.scale * 1.35; // reward close-up: beacon is the physical prize
     const [cx, cy] = proj(x, y, 10);
     ctx.fillStyle = '#4a3a28';
     ctx.fillRect(cx - 2.6 * s, cy - 30 * s, 5.2 * s, 30 * s);
@@ -715,7 +853,7 @@ export function createRenderer(canvas) {
 
   function drawKeeper(t) {
     const { keeperPos, keeperMotion, gaitAmp } = view;
-    const s = transform.scale;
+    const s = transform.scale * 2.25; // keeper reads at ~18% of frame height, thumbnail-findable
     // Feet follow the surface: a raised plank (minus its footfall dip)
     // sits lower than the stone pier.
     const tileX = Math.round(keeperPos[0]), tileY = Math.round(keeperPos[1]);
@@ -747,12 +885,18 @@ export function createRenderer(canvas) {
     ctx.globalCompositeOperation = 'lighter';
     const poolX = cx + (faceSign * 6 + pose.lanternSwing * 3.2) * s;
     const pool = ctx.createRadialGradient(poolX, groundY, 2, poolX, groundY, 52 * s);
-    pool.addColorStop(0, 'rgba(255,205,110,0.34)');
+    pool.addColorStop(0, 'rgba(255,205,110,0.22)');
     pool.addColorStop(1, 'rgba(255,205,110,0)');
     ctx.fillStyle = pool;
     ctx.fillRect(poolX - 52 * s, groundY - 26 * s, 104 * s, 52 * s);
     ctx.restore();
 
+    // Rim-light halo so the keeper pops from dark walls at thumbnail size.
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const rim = ctx.createRadialGradient(cx, groundY - 24 * s, 2, cx, groundY - 24 * s, 34 * s);
+    rim.addColorStop(0, 'rgba(255,233,190,0.22)'); rim.addColorStop(0.72, 'rgba(255,205,110,0.07)');
+    rim.addColorStop(1, 'rgba(255,205,110,0)');
+    ctx.fillStyle = rim; ctx.fillRect(cx - 34 * s, groundY - 58 * s, 68 * s, 68 * s); ctx.restore();
     ctx.save();
     ctx.translate(cx + pose.hipShift * s, groundY - bob);
     ctx.rotate(pose.sway + pose.lean * faceSign);
@@ -804,7 +948,7 @@ export function createRenderer(canvas) {
     // Oilskin coat: shoulders steady, hem swinging with a lag.
     const hemSway = pose.coatLag * 2.3 * s;
     const hemY = (-15.2 + Math.abs(pose.coatLag) * 0.7) * s; // short enough to show the stride
-    ctx.fillStyle = '#c9862f';
+    ctx.fillStyle = '#a87c46';
     ctx.beginPath();
     ctx.moveTo(-6.2 * s, -31 * s);
     ctx.lineTo(6.2 * s, -31 * s);
@@ -812,11 +956,12 @@ export function createRenderer(canvas) {
     ctx.quadraticCurveTo(0, hemY + 2.2 * s, -8.6 * s + hemSway, hemY);
     ctx.quadraticCurveTo(-8.8 * s, -21 * s, -6.2 * s, -31 * s);
     ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(240,228,200,0.9)'; ctx.lineWidth = 1.8 * s; ctx.stroke();
     ctx.fillStyle = 'rgba(90,50,10,0.45)';
     ctx.fillRect(-7.6 * s, -20 * s, 15.2 * s, 3.4 * s);
     ctx.fillStyle = '#5d4630';
     ctx.fillRect(faceSign * 1.2 * s, -19.6 * s, 3 * s, 2.6 * s); // belt buckle
-    ctx.fillStyle = '#a56a24';
+    ctx.fillStyle = '#8a6538';
     ctx.beginPath();
     ctx.moveTo(-6.2 * s, -31 * s); ctx.lineTo(6.2 * s, -31 * s);
     ctx.lineTo(3.4 * s, -36 * s); ctx.lineTo(-3.4 * s, -36 * s);
@@ -828,7 +973,7 @@ export function createRenderer(canvas) {
     ctx.fill();
 
     // Far arm counter-swings against the near leg.
-    ctx.strokeStyle = '#a56a24';
+    ctx.strokeStyle = '#8a6538';
     ctx.lineWidth = 4.3 * s;
     const farHandX = (-faceSign * 8.6 + pose.armSwing * 5.2) * s;
     const farHandY = (-16.5 + Math.abs(pose.armSwing) * 1.6) * s;
@@ -842,7 +987,7 @@ export function createRenderer(canvas) {
     // Lantern arm reaches forward; the lantern pendulums from the hand.
     const handX = (faceSign * 12.4 + pose.lanternSwing * 2.2) * s;
     const handY = (-20.5 + pose.lanternBob * 0.45) * s;
-    ctx.strokeStyle = '#b57a2c';
+    ctx.strokeStyle = '#96703e';
     ctx.lineWidth = 4.4 * s;
     ctx.beginPath();
     ctx.moveTo(faceSign * 5.4 * s, -30 * s);
@@ -857,7 +1002,7 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const glow = ctx.createRadialGradient(lx, ly, 1, lx, ly, 30 * s);
-    glow.addColorStop(0, 'rgba(255,220,150,0.9)');
+    glow.addColorStop(0, 'rgba(255,220,150,0.62)');
     glow.addColorStop(1, 'rgba(255,190,80,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(lx - 30 * s, ly - 30 * s, 60 * s, 60 * s);
@@ -904,7 +1049,7 @@ export function createRenderer(canvas) {
   function drawBeast(t) {
     const { beastPos, beastMotion } = view;
     if (!beastPos) return;
-    const s = transform.scale;
+    const s = transform.scale * 1.5; // red guard, 50% larger
     const [cx, groundY] = proj(beastPos[0], beastPos[1], 10);
     // The beast rides the same spring as the keeper: it surges, glides
     // and settles, stretching along its travel and trailing smoke behind.
@@ -922,7 +1067,7 @@ export function createRenderer(canvas) {
     ctx.ellipse(cx, groundY + 2 * s, (15 - surge * 2) * s, (6 - surge) * s, 0, 0, Math.PI * 2);
     ctx.fill();
     // Smoky body: overlapping translucent blobs with trailing wisps.
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 11; i++) {
       const a = (i / 7) * Math.PI * 2 + (view.reduce ? 0 : t * 0.7);
       const lag = i / 7;
       const bx = cx + Math.cos(a) * (8 + surge * 2.5) * s + trailX * lag;
@@ -934,6 +1079,27 @@ export function createRenderer(canvas) {
       ctx.fillStyle = g;
       ctx.fillRect(bx - r, by - r, r * 2, r * 2);
     }
+    // Fog ribbons trailing behind + curved claws under the body.
+    ctx.strokeStyle = 'rgba(168,200,224,0.34)'; ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      ctx.lineWidth = (3.6 - i * 0.6) * s;
+      ctx.beginPath();
+      const ry = groundY - hover - (7 + i * 6) * s;
+      ctx.moveTo(cx + trailX * 0.4, ry);
+      ctx.quadraticCurveTo(cx + trailX * 1.5, ry + Math.sin(t * 2 + i) * 4 * s,
+        cx + trailX * 2.6 - 12 * s, ry + 5 * s);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(235,242,248,0.92)'; ctx.lineWidth = 2.2 * s;
+    for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
+      const clawX = cx + side * (7 + i * 3.4) * s;
+      const clawY = groundY - hover - 3 * s;
+      ctx.beginPath(); ctx.moveTo(clawX, clawY);
+      ctx.quadraticCurveTo(clawX + side * 3 * s, clawY + 5 * s, clawX + side * 6.5 * s, clawY + 6.5 * s);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(190,130,110,0.20)'; ctx.lineWidth = 2 * s;
+    ctx.beginPath(); ctx.ellipse(cx, groundY - hover - 16 * s, 17 * s, 15 * s, 0, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
     // Horns + glowing eyes + teeth.
     ctx.strokeStyle = 'rgba(190,215,235,0.85)';
     ctx.lineWidth = 2.6 * s;
@@ -945,7 +1111,7 @@ export function createRenderer(canvas) {
       ctx.stroke();
     }
     const blink = (!view.reduce && (t % 3.7) > 3.55) ? 0.15 : 1;
-    ctx.fillStyle = '#ff5d47';
+    ctx.fillStyle = '#b98a7a';
     const lookX = clamp(screenVx * 2.4, -2.4, 2.4) * s;
     const lookY = clamp(screenVy * 2.4, -1.4, 1.4) * s;
     for (const side of [-1, 1]) {
@@ -1092,20 +1258,21 @@ export function createRenderer(canvas) {
 
   function drawMinimap() {
     const { level, state } = view;
-    const cell = Math.max(7, Math.min(10, 140 / Math.max(level.w, level.h)));
+    if (state.won || W < 640 || view.shot) return; // settlement / phone / screenshots: no chart
+    const cell = Math.max(4, Math.min(6, 78 / Math.max(level.w, level.h)));
     const mw = level.w * cell, mh = level.h * cell;
-    const mx = W - mw - 14, my = 104;
-    ctx.fillStyle = 'rgba(7,22,33,0.72)';
-    ctx.strokeStyle = 'rgba(160,200,225,0.45)';
+    const mx = W - mw - 14, my = 76;
+    ctx.fillStyle = 'rgba(7,22,33,0.38)';
+    ctx.strokeStyle = 'rgba(160,200,225,0.18)';
     ctx.lineWidth = 1;
     const r = 8;
     ctx.beginPath();
-    ctx.roundRect(mx - 8, my - 24, mw + 16, mh + 34, r);
+    ctx.roundRect(mx - 7, my - 20, mw + 14, mh + 28, r);
     ctx.fill(); ctx.stroke();
-    ctx.fillStyle = 'rgba(220,238,250,0.9)';
-    ctx.font = '700 10px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(200,222,238,0.4)';
+    ctx.font = '700 9px system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('MAP', mx - 2, my - 10);
+    ctx.fillText('CHART', mx - 2, my - 8);
     for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
       const explored = state.explored.has(x + ',' + y);
       const c = level.tiles[y][x];
@@ -1115,6 +1282,14 @@ export function createRenderer(canvas) {
       }
       ctx.fillStyle = fill;
       ctx.fillRect(mx + x * cell + 0.5, my + y * cell + 0.5, cell - 1, cell - 1);
+    }
+    if (view.chalkPoints) {
+      ctx.strokeStyle = 'rgba(232,217,168,0.85)'; ctx.lineWidth = 1.8; ctx.beginPath();
+      view.chalkPoints.forEach(([x, y], i) => {
+        const px = mx + (x + 0.5) * cell, py = my + (y + 0.5) * cell;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
     }
     // Exit, shards, keeper.
     ctx.fillStyle = '#ffd98a';
@@ -1128,7 +1303,7 @@ export function createRenderer(canvas) {
     });
     const beast = beastAt(level, state.steps);
     if (beast) {
-      ctx.fillStyle = '#ff5d47';
+      ctx.fillStyle = '#c96a58';
       ctx.beginPath();
       ctx.arc(mx + (beast[0] + 0.5) * cell, my + (beast[1] + 0.5) * cell, cell * 0.32, 0, Math.PI * 2);
       ctx.fill();
@@ -1139,6 +1314,128 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.arc(mx + (state.x + 0.5) * cell, my + (state.y + 0.5) * cell, cell * 0.38, 0, Math.PI * 2);
     ctx.fill(); ctx.stroke();
+  }
+
+
+  // Chalk Route: the gold line chalked on the stones (physical tool).
+  function drawChalkRoute(t) {
+    if (!view.chalkPoints || view.chalkPoints.length < 2) return;
+    const s = transform.scale;
+    // Collapse wait steps (same tile repeated) so numbering starts at 1
+    // on the first real move; waits are shown as one WAIT pill instead.
+    let waits = 0;
+    const tiles = [];
+    const seen = new Set();
+    for (const pt of view.chalkPoints) {
+      const key = pt[0] + ',' + pt[1];
+      // Wait steps and pacing back-and-forth collapse into the WAIT pill,
+      // so visible numbering runs 1, 2, 3... along the real road.
+      if (seen.has(key)) waits++;
+      else { seen.add(key); tiles.push(pt); }
+    }
+    const pts = tiles.map(([x, y]) => proj(x, y, 13));
+    ctx.save();
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(90,55,0,0.55)'; ctx.lineWidth = 9 * s;
+    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y + 2 * s) : ctx.moveTo(x, y + 2 * s)); ctx.stroke();
+    const grad = ctx.createLinearGradient(pts[0][0], pts[0][1], pts.at(-1)[0], pts.at(-1)[1]);
+    grad.addColorStop(0, '#b3a888'); grad.addColorStop(1, '#8f8162');
+    ctx.strokeStyle = grad; ctx.lineWidth = 3.0 * s;
+    ctx.setLineDash(view.reduce ? [] : [14 * s, 7 * s]);
+    ctx.lineDashOffset = view.reduce ? 0 : -t * 46 * s;
+    ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+    ctx.setLineDash([]);
+    view._chalkWaits = waits;
+    if (waits > 0 && !view.decision) {
+      const [wx, wy] = pts[0];
+      ctx.font = `900 ${10 * s}px system-ui, sans-serif`; ctx.textAlign = 'center';
+      const label = waits > 1 ? `WAIT ×${waits}` : 'WAIT';
+      const w2 = ctx.measureText(label).width + 14 * s;
+      ctx.fillStyle = 'rgba(8,26,39,0.88)';
+      ctx.beginPath(); ctx.roundRect(wx - w2 / 2, wy - 34 * s, w2, 17 * s, 8 * s); ctx.fill();
+      ctx.fillStyle = '#d8c690'; ctx.fillText(label, wx, wy - 21.5 * s);
+    }
+    pts.forEach(([x, y], i) => {
+      if (!i) return;
+      ctx.fillStyle = '#b3a888'; ctx.strokeStyle = '#6d5f42'; ctx.lineWidth = 1.4 * s;
+      ctx.beginPath(); ctx.arc(x, y, 7.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#3a2400'; ctx.font = `900 ${10 * s}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.fillText(String(i), x, y + 3.5 * s);
+    });
+    ctx.restore();
+  }
+
+  // Beam Preview: ghost wedge at the NEXT angle + rings on planks that
+  // will rise, crosses on planks that will sink. Cause -> effect, shown.
+  function drawBeamPreview(t) {
+    if (!view.previewOn || view.state.won) return;
+    const { level, state } = view;
+    const s = transform.scale;
+    const nextA = (state.a + 1) % 8;
+    const [lx, ly] = proj(level.light[0], level.light[1], 96);
+    const ang = nextA * Math.PI / 4;
+    let vx = Math.cos(ang) - Math.sin(ang), vy = (Math.cos(ang) + Math.sin(ang)) / 2;
+    const m = Math.hypot(vx, vy) || 1; vx /= m; vy /= m;
+    const base = Math.atan2(vy, vx), R = Math.max(W, H) * 0.48;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = 'rgba(125,232,255,0.05)';
+    ctx.strokeStyle = 'rgba(125,232,255,0.26)'; ctx.lineWidth = 1.3;
+    ctx.setLineDash([7, 7]);
+    ctx.beginPath(); ctx.moveTo(lx, ly);
+    ctx.arc(lx, ly, R, base - 0.40, base + 0.40); ctx.closePath();
+    ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+    ctx.restore();
+    for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
+      const c = level.tiles[y][x];
+      if (c !== 'p' && c !== 'f') continue;
+      const now = isLit(level, x, y, state.a), next = isLit(level, x, y, nextA);
+      if (now === next) continue;
+      const [cx, cy] = proj(x, y, 16);
+      const pulse = view.reduce ? 1 : 1 + 0.14 * Math.sin(t * 5);
+      ctx.strokeStyle = next ? 'rgba(120,220,180,0.8)' : 'rgba(205,120,100,0.85)';
+      ctx.lineWidth = 2.2 * s;
+      ctx.beginPath(); ctx.ellipse(cx, cy, 24 * s * pulse, 11 * s * pulse, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = next ? '#a8e6c8' : '#e0a08e';
+      ctx.font = `800 ${12.5 * s}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.lineWidth = 3 * s; ctx.strokeStyle = 'rgba(4,16,24,0.85)'; ctx.strokeText(next ? '▲ RISES' : '▼ SINKS', cx, cy - 30 * s);
+      ctx.fillText(next ? '▲ RISES' : '▼ SINKS', cx, cy - 30 * s);
+    }
+  }
+
+  // Beast Intent: saturated red guard + arrow to its next tile.
+  function drawBeastIntent(t) {
+    if (!view.intentOn || !view.beastNext || !view.beastPos || view.state.won) return;
+    const s = transform.scale;
+    const [nx, ny] = view.beastNext;
+    const [cx, cy] = proj(nx, ny, 12);
+    const pulse = view.reduce ? 1 : 1 + 0.16 * Math.sin(t * 6);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(150,96,82,0.62)'; ctx.lineWidth = 2.2 * s;
+    ctx.beginPath(); ctx.ellipse(cx, cy, 27 * s * pulse, 13 * s * pulse, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = 'rgba(140,20,8,0.16)';
+    ctx.beginPath(); ctx.ellipse(cx, cy, 27 * s * pulse, 13 * s * pulse, 0, 0, Math.PI * 2); ctx.fill();
+    // Red footprints trailing the patrol: where it has been, where it goes.
+    if (view.level.beast) {
+      const path = view.level.beast.path;
+      path.forEach(([fx, fy], i) => {
+        const [px, py] = proj(fx, fy, 11);
+        ctx.fillStyle = `rgba(190,110,90,${0.10 + 0.06 * (i % 2)})`;
+        ctx.beginPath(); ctx.ellipse(px - 4 * s, py, 4.4 * s, 2.2 * s, 0.6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(px + 4 * s, py + 3 * s, 4.4 * s, 2.2 * s, 0.6, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    const [bx, by] = proj(view.beastPos[0], view.beastPos[1], 34);
+    ctx.strokeStyle = 'rgba(150,96,82,0.66)'; ctx.lineWidth = 2.4 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(cx, cy - 14 * s); ctx.stroke();
+    const a = Math.atan2(cy - 14 * s - by, cx - bx);
+    ctx.fillStyle = 'rgba(150,96,82,0.72)'; ctx.beginPath();
+    ctx.moveTo(cx, cy - 14 * s);
+    ctx.lineTo(cx - Math.cos(a - 0.5) * 15 * s, cy - 14 * s - Math.sin(a - 0.5) * 15 * s);
+    ctx.lineTo(cx - Math.cos(a + 0.5) * 15 * s, cy - 14 * s - Math.sin(a + 0.5) * 15 * s);
+    ctx.closePath(); ctx.fill();
+    // No text pill here: Route Math already prints the after-wait figure;
+    // the dashed ring + arrow alone mark the landing tile.
+    ctx.restore();
   }
 
   function drawHintArrow(t) {
@@ -1168,14 +1465,133 @@ export function createRenderer(canvas) {
     }
   }
 
+
+  // Decision forecast painted on the board itself: where the beam turns
+  // next, where the beast lands if you wait, and how far over the best
+  // route you already are. Muted white on dark — EXIT green stays focal.
+  function drawForecastOnBoard() {
+    const d = view.decision;
+    if (!d || view.state.won || view.split) return;
+    const s = transform.scale;
+    const names = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+    const pill = (cx, cy, text) => {
+      ctx.font = `800 ${11.5 * s}px system-ui, sans-serif`;
+      const w = ctx.measureText(text).width + 16 * s;
+      ctx.fillStyle = 'rgba(6,20,32,0.82)';
+      ctx.beginPath(); ctx.roundRect(cx - w / 2, cy - 10 * s, w, 20 * s, 9 * s); ctx.fill();
+      ctx.fillStyle = '#e8f4fb'; ctx.textAlign = 'center';
+      ctx.fillText(text, cx, cy + 4 * s);
+    };
+    // Next beam direction: dashed white arrow out of the lamp.
+    const [lx, ly] = proj(view.level.light[0], view.level.light[1], 112);
+    const ang = d.beamNext * Math.PI / 4;
+    let vx = Math.cos(ang) - Math.sin(ang), vy = (Math.cos(ang) + Math.sin(ang)) / 2;
+    const m = Math.hypot(vx, vy) || 1; vx /= m; vy /= m;
+    const ex = lx + vx * 96 * s, ey = ly + vy * 96 * s;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(235,246,252,0.48)'; ctx.lineWidth = 2.0 * s;
+    ctx.setLineDash([8 * s, 6 * s]); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(lx + vx * 26 * s, ly + vy * 26 * s); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.setLineDash([]);
+    const ha = Math.atan2(vy, vx);
+    ctx.fillStyle = 'rgba(235,246,252,0.62)';
+    ctx.beginPath();
+    ctx.moveTo(ex + vx * 12 * s, ey + vy * 12 * s);
+    ctx.lineTo(ex - Math.cos(ha - 0.45) * 13 * s, ey - Math.sin(ha - 0.45) * 13 * s);
+    ctx.lineTo(ex - Math.cos(ha + 0.45) * 13 * s, ey - Math.sin(ha + 0.45) * 13 * s);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    void names; void ex; void ey;
+    // One merged board pill by the keeper: over-best delta + chalk waits.
+    // (Next-beam direction is the dashed arrow + Route Math forecast line;
+    // printing it again on the board was duplicate text competing with EXIT.)
+    if (d.overBest !== null && d.overBest !== undefined) {
+      const [kx, ky] = proj(view.keeperPos[0], view.keeperPos[1], 86);
+      const waitPart = view._chalkWaits > 0
+        ? ` \u00b7 WAIT${view._chalkWaits > 1 ? ' \u00d7' + view._chalkWaits : ''}` : '';
+      pill(kx - 62 * s, ky, (d.overBest > 0 ? `+${d.overBest} OVER BEST` : 'ON PACE') + waitPart);
+    }
+    // Beast landing tile after a wait: dashed outer ring (intent arrow
+    // already points there; this marks the exact tile it will occupy).
+    if (view.beastNext && view.intentOn) {
+      const [bx, by] = proj(view.beastNext[0], view.beastNext[1], 12);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(235,246,252,0.65)'; ctx.lineWidth = 1.8 * s;
+      ctx.setLineDash([6 * s, 5 * s]);
+      ctx.beginPath(); ctx.ellipse(bx, by, 34 * s, 16 * s, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+
+  // Split-screen change proof: outline every tile that flips next step and
+  // label one representative of each kind, so NOW vs NEXT STEP reads in a
+  // glance instead of a spot-the-difference puzzle. White outlines and dark
+  // pills only — the green EXIT pillar stays the single saturated focal.
+  function splitDiffItems(v) {
+    const { level, state } = v;
+    const nextA = v.split.nextA;
+    const items = [];
+    for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
+      const c = level.tiles[y][x];
+      if (c === 'p' || c === 'f') {
+        const now = isLit(level, x, y, state.a), next = isLit(level, x, y, nextA);
+        if (now !== next) items.push({ x, y, kind: next ? 'RISES' : 'SINKS', arrow: next ? '\u25b2' : '\u25bc' });
+      } else if (c === 'g' || c === 'G') {
+        const openNext = (c === 'g') === (nextA % 2 === 0);
+        items.push({ x, y, kind: openNext ? 'GATE OPENS' : 'GATE SHUTS', arrow: openNext ? '\u25b2' : '\u25bc' });
+      }
+    }
+    return items;
+  }
+  function drawSplitDiff(v, labelled) {
+    const s = transform.scale;
+    const items = splitDiffItems(v);
+    const seenKind = new Set();
+    // Label the representative closest to the split focus, one per kind.
+    const fx = v.focus?.x ?? v.level.w / 2, fy = v.focus?.y ?? v.level.h / 2;
+    const reps = [...items].sort((a, b) =>
+      (Math.abs(a.x - fx) + Math.abs(a.y - fy)) - (Math.abs(b.x - fx) + Math.abs(b.y - fy)));
+    const labelSet = new Set();
+    for (const it of reps) {
+      if (!seenKind.has(it.kind)) { seenKind.add(it.kind); labelSet.add(it); }
+    }
+    for (const it of items) {
+      const [cx, cy] = proj(it.x, it.y, 18);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)'; ctx.lineWidth = 2.6 * s;
+      diamond(cx, cy, s, 3); ctx.stroke();
+      ctx.strokeStyle = 'rgba(6,20,32,0.55)'; ctx.lineWidth = 1.1 * s;
+      diamond(cx, cy, s, 0.5); ctx.stroke();
+      if (labelled && labelSet.has(it)) {
+        const text = `${it.arrow} ${it.kind}`;
+        ctx.font = `900 ${13 * s}px system-ui, sans-serif`;
+        const w = ctx.measureText(text).width + 18 * s;
+        const ly = cy - 44 * s;
+        ctx.fillStyle = 'rgba(6,20,32,0.92)';
+        ctx.beginPath(); ctx.roundRect(cx - w / 2, ly - 11 * s, w, 22 * s, 11 * s); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.2 * s; ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+        ctx.fillText(text, cx, ly + 4.5 * s);
+        // Arrow from pill down to the flipping tile.
+        ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2.2 * s; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(cx, ly + 12 * s); ctx.lineTo(cx, cy - 14 * s); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 8 * s); ctx.lineTo(cx - 5 * s, cy - 17 * s); ctx.lineTo(cx + 5 * s, cy - 17 * s);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   // --- Main draw -------------------------------------------------------------
   // view: {level, state, time, beamFloat, keeperPos, keeperMotion, gaitAmp,
   //        beastPos, beastMotion, raise:Map, gateOpen:Map, plankDip:Map,
   //        particles, rings, hintDir, reduce, shake:[x,y], urgent}
-  function draw(v) {
+  function drawScene(v) {
     view = v;
     const t = v.time;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     fitTransform(v.level);
     ctx.save();
     if (v.shake) ctx.translate(v.shake[0], v.shake[1]);
@@ -1193,17 +1609,73 @@ export function createRenderer(canvas) {
     drawBeam(level.light, v.beamFloat, v.urgent ? '#ffb08a' : '#ffd98a');
     if (level.light2) drawBeam(level.light2, v.beamFloat + 4, '#9fe8d8');
     drawExit(t);
-    level.beacons.forEach(([x, y], i) => drawBeacon(x, y, t, !!(state.beaconMask & (1 << i))));
+    if (!state.won) level.beacons.forEach(([x, y], i) => drawBeacon(x, y, t, !!(state.beaconMask & (1 << i))));
     level.shards.forEach(([x, y], i) => drawShard(x, y, t, !!(state.shardMask & (1 << i))));
     drawLighthouse(level.light, true, t);
-    if (level.light2) drawLighthouse(level.light2, false, t);
-    drawBeast(t);
+    if (level.light2 && !state.won) drawLighthouse(level.light2, false, t);
+    if (!state.won) drawBeast(t); // settlement right side: keeper + exit only
     drawKeeper(t);
+    drawBeamPreview(t);
+    drawChalkRoute(t);
+    drawBeastIntent(t);
+    drawForecastOnBoard();
     drawExitLabel();
     drawHintArrow(t);
     drawParticles();
     drawAtmosphere(t);
     ctx.restore();
+  }
+
+  function draw(v) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (v.split) {
+      // Before/after: same board, same camera, one step apart. Left is
+      // now, right is next turn (beam +45, planks sink, gates swap,
+      // beast on its landing tile).
+      const names = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
+      const focus = v.focus || { x: v.level.w / 2, y: v.level.h / 2, zoom: 1.4 };
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, W / 2, H); ctx.clip();
+      drawScene({ ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.20, fy: 0.56 } });
+      drawSplitDiff(v, false); // left: outlines only, compare against right
+      ctx.restore();
+      ctx.save();
+      ctx.beginPath(); ctx.rect(W / 2, 0, W / 2, H); ctx.clip();
+      drawScene({
+        ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.70, fy: 0.56 },
+        state: { ...v.state, a: v.split.nextA, steps: v.state.steps + 1 },
+        beamFloat: v.beamFloat + 1,
+        raise: v.split.raise, gateOpen: v.split.gateOpen,
+        beastPos: v.beastNext || v.beastPos, beastMotion: null,
+        chalkPoints: null, previewOn: false, intentOn: false,
+      });
+      drawSplitDiff(v, true); // right: RISES / SINKS / GATE OPENS labelled
+      ctx.restore();
+      view = v;
+      // Divider + time labels (white on dark; EXIT green stays focal).
+      ctx.fillStyle = 'rgba(235,246,252,0.85)';
+      ctx.fillRect(W / 2 - 1.5, 0, 3, H);
+      const label = (cx, text) => {
+        ctx.font = '900 16px system-ui, sans-serif';
+        const w = ctx.measureText(text).width + 28;
+        ctx.fillStyle = 'rgba(6,20,32,0.88)';
+        ctx.beginPath(); ctx.roundRect(cx - w / 2, 16, w, 34, 17); ctx.fill();
+        ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+        ctx.fillText(text, cx, 38);
+      };
+      label(W * 0.25, `NOW \u00b7 BEAM ${names[v.state.a]}`);
+      label(W * 0.60, `NEXT STEP \u00b7 BEAM ${names[v.split.nextA]}`);
+      ctx.font = '900 13px system-ui, sans-serif';
+      const mid = '+1 STEP';
+      const mw = ctx.measureText(mid).width + 22;
+      ctx.fillStyle = 'rgba(6,20,32,0.92)';
+      ctx.beginPath(); ctx.roundRect(W / 2 - mw / 2, H / 2 - 16, mw, 32, 16); ctx.fill();
+      ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
+      ctx.fillText(mid, W / 2, H / 2 + 5);
+    } else {
+      drawScene(v);
+    }
+    const level = v.level;
     // Vignette.
     const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.42, W / 2, H / 2, Math.max(W, H) * 0.78);
     vg.addColorStop(0, 'rgba(3,12,20,0)');

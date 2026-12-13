@@ -384,13 +384,25 @@ export function step(s, action) {
   return { state: ns, events };
 }
 
+export function starBreakdown(s, optimal) {
+  const lit = s.level.beacons.filter((_, i) => s.beaconMask & (1 << i)).length;
+  const total = s.level.beacons.length;
+  const allowance = optimal ? Math.max(4, Math.round(optimal * 0.25)) : 0;
+  const routeStar = !!(optimal && s.steps <= optimal + allowance);
+  const beaconStar = lit === total && s.hits === 0;
+  const reasons = [];
+  if (!routeStar) reasons.push(`ROUTE ${s.steps} vs ${optimal ?? '?'} OPTIMAL \u2192 \u22121\u2605`);
+  if (lit < total) reasons.push(`BEACONS ${lit}/${total} \u2192 \u22121\u2605`);
+  else if (s.hits > 0) reasons.push(`CAUGHT ${s.hits}x \u2192 \u22121\u2605`);
+  return {
+    stars: s.won ? 1 + (routeStar ? 1 : 0) + (beaconStar ? 1 : 0) : 0,
+    routeStar, beaconStar, lit, total, allowance,
+    label: reasons.length ? reasons.join(' \u00b7 ') : 'PERFECT ROUTE \u00b7 ALL BEACONS \u00b7 NO CATCH',
+  };
+}
+
 export function starsFor(s, optimal) {
-  if (!s.won) return 0;
-  let stars = 1;
-  if (optimal && s.steps <= optimal + Math.max(4, Math.round(optimal * 0.25))) stars++;
-  const allBeacons = s.beaconMask === (1 << s.level.beacons.length) - 1;
-  if (allBeacons && s.hits === 0) stars++;
-  return stars;
+  return starBreakdown(s, optimal).stars;
 }
 
 // --- Par-time tide clock ------------------------------------------------------
@@ -493,6 +505,75 @@ export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
   let cur = best.key;
   while (seen.get(cur)) { actions.unshift(seen.get(cur).action); cur = seen.get(cur).prev; }
   return actions;
+}
+
+// --- Keeper's tools + decision accounting -----------------------------------
+// Three physical tools, drawn as objects in the harbour (not menu text):
+// the gold chalk line on the stones, the ghost beam showing the next
+// angle, and the red intent arrow over the beast. All three only read
+// the BFS solver — they never change the rules, so every route they
+// promise is a route the keeper can really walk.
+export const TOOLS = [
+  { id: 'chalk', name: 'Chalk Route', key: 'C', blurb: 'Gold line: next 8 optimal steps' },
+  { id: 'preview', name: 'Beam Preview', key: 'B', blurb: 'Ghost beam: what rises next turn' },
+  { id: 'intent', name: 'Beast Intent', key: 'V', blurb: 'Red arrow: where the beast steps next' },
+];
+export const CONTENT_STATS = {
+  mazes: 12, endless: true, tools: TOOLS.length, stars: 36,
+  titleLine: '12 mazes + endless · 3 keeper tools · 36 stars',
+};
+
+// Optimal route from a live state as board positions (keeper first),
+// replayed through the real rules so teleports (beast catches) show true.
+export function chalkRoute(s, maxSteps = 8) {
+  const r = solve(s.level, s);
+  if (!r) return null;
+  const points = [[s.x, s.y]];
+  let cur = s;
+  for (const action of r.actions.slice(0, maxSteps)) {
+    const next = step(cur, action);
+    if (!next) break;
+    cur = next.state;
+    points.push([cur.x, cur.y]);
+  }
+  return { points, total: r.steps, nextAction: r.actions[0] ?? null };
+}
+
+// The numbers behind every decision, in one place: how far the door
+// really is, what waiting costs, how much star budget is left, and
+// where the beast steps next. The HUD prints these as big figures.
+export function decisionStats(s, optimal = null) {
+  const route = solve(s.level, s);
+  const remaining = route ? route.steps : null;
+  const waited = step(s, 'wait');
+  const waitRoute = waited && !waited.state.won ? solve(s.level, waited.state) : null;
+  const waitCost = remaining !== null && waitRoute ? (1 + waitRoute.steps) - remaining : null;
+  const starBudget = optimal
+    ? optimal + Math.max(4, Math.round(optimal * 0.25)) - s.steps
+    : null;
+  const beast = beastAt(s.level, s.steps);
+  const beastNext = beastAt(s.level, s.steps + 1);
+  return {
+    remaining,
+    nextAction: route && route.actions.length ? route.actions[0] : null,
+    waitCost,
+    starBudget,
+    gatesNext: (s.a + 1) % 2 === 0 ? 'teal' : 'amber',
+    beast,
+    beastNext,
+    beastDist: beast ? Math.abs(beast[0] - s.x) + Math.abs(beast[1] - s.y) : null,
+    overBest: optimal ? s.steps - optimal : null,
+    beamNext: (s.a + 1) % 8,
+    gateOpensIn: 1, // parity flips every step: the shut colour opens next turn
+    beastMovesHere: beastNext ? (beastNext[0] === s.x && beastNext[1] === s.y) : false,
+    // Forecast line: what the NEXT turn changes, in plain figures.
+    routeTotal: remaining === null ? null : s.steps + remaining,
+    gatesPresent: s.level.tiles.some((row) => row.some((c) => c === 'g' || c === 'G')),
+    beastAfterWaitDist: beastNext
+      ? Math.abs(beastNext[0] - s.x) + Math.abs(beastNext[1] - s.y) : null,
+    shardsLeft: s.level.shards.length - [...Array(s.level.shards.length)]
+      .filter((_, i) => s.shardMask & (1 << i)).length,
+  };
 }
 
 // --- Seeded endless harbours -------------------------------------------------
