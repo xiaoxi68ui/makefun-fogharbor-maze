@@ -2,7 +2,7 @@
 // HUD, progress. Rules live in logic.js, drawing in render.js, sound in audio.js.
 import {
   PARSED_LEVELS, newGame, step, solve, hint, isLit, beastAt, generateEndless,
-  starsFor, ACTIONS, parTimeFor, timeState, shardsDone,
+  starsFor, ACTIONS, parTimeFor, timeState, shardsDone, planRoute,
 } from './logic.js';
 import { createRenderer } from './render.js';
 import { sfx, setMusicOn, setSfxOn, isMusicOn, isSfxOn, setUrgent } from './audio.js';
@@ -128,6 +128,24 @@ function updateHud() {
   const names = ['E →', 'SE ↘', 'S ↓', 'SW ↙', 'W ←', 'NW ↖', 'N ↑', 'NE ↗'];
   $('beamLabel').textContent = names[state.a];
   $('btnUndo').disabled = undoStack.length === 0;
+  updateCoach();
+}
+
+// First-level coach strip: the whole goal in three pills, highlighted as
+// the keeper learns each beat. Gone once the first harbour is understood.
+function updateCoach() {
+  const coach = $('coach');
+  const show = screen === 'play' && levelIndex === 0 && state.steps < 14 && !state.won;
+  coach.classList.toggle('hidden', !show);
+  if (!show) return;
+  const moved = state.steps > 0;
+  const done = shardsDone(state);
+  $('coach1').className = moved ? 'done' : 'on';
+  $('coach2').className = !moved ? '' : done ? 'done' : 'on';
+  $('coach3').className = done ? 'on' : '';
+  $('coach3').textContent = done
+    ? '③ Door open — reach the EXIT!'
+    : '③ Collect ◆ shards, reach the EXIT';
 }
 
 let toastTimeout = null;
@@ -665,85 +683,59 @@ window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
 window.addEventListener('keydown', () => sfx.unlock(), { once: true });
 
 // --- Screenshot / deep-link modes ---------------------------------------------
-// ?shot=cover|levels|dual|endless&seed=N stages a mid-game harbour so the
+// ?shot=cover|crossed|endless|urgent|levels&seed=N stages a mid-game harbour so the
 // entry screenshots are real renders of real play states.
 function stageShot(kind, seed) {
-  const playPrefix = (fraction) => {
-    const sol = solve(level);
-    if (!sol) return;
-    // Score every mid-route prefix and stage the most readable frame:
-    // beam sweeping across the board (E/SE/S from the NW lighthouse),
-    // keeper away from the edges, a shard already in hand.
-    let sim = newGame(level);
-    const states = [sim];
-    for (const action of sol.actions) {
-      const r = step(sim, action);
-      if (!r) break;
-      sim = r.state;
-      states.push(sim);
-    }
-    const lo = Math.max(3, Math.floor(sol.steps * (fraction - 0.18)));
-    const hi = Math.min(sol.steps - 3, Math.ceil(sol.steps * (fraction + 0.28)));
-    let bestN = lo, bestScore = -Infinity;
-    for (let n = lo; n <= hi; n++) {
-      const s = states[n];
-      if (!s || s.won) continue;
-      let score = 0;
-      if (s.a === 0 || s.a === 1) score += 5; // beam across the planks
-      else if (s.a === 2 || s.a === 7) score += 2;
-      const edgeDist = Math.min(s.x, s.y, level.w - 1 - s.x, level.h - 1 - s.y);
-      score += Math.min(3, edgeDist);
-      score += countBits(s.shardMask) * 1.5;
-      score -= Math.abs(n - sol.steps * fraction) * 0.12;
-      if (score > bestScore) { bestScore = score; bestN = n; }
-    }
-    for (let i = 0; i < bestN; i++) {
-      const r = step(state, sol.actions[i]);
+  // Replay a real planned route (logic.planRoute): every shard in hand,
+  // beacons lit, door unlocked and glowing, minimap filled by the walk
+  // itself. Screenshots show the harbour mid-triumph, not locked doors.
+  const playRoute = (minBeacons = 1) => {
+    const route = planRoute(level, { minBeacons });
+    if (!route) return null;
+    for (const action of route) {
+      const r = step(state, action);
       if (!r) break;
       undoStack.push(state);
       state = r.state;
     }
-    elapsed = Math.min(parTime * 0.45, 30 + bestN * 2);
+    elapsed = Math.min(parTime * 0.55, 24 + route.length * 1.6);
     timerRunning = true;
     resetAnim();
-    // Minimap stays honest: only tiles actually explored on the route so
-    // far are lit, so screenshots show it filling in as you walk.
     updateHud();
-    return sol.actions[bestN] ?? null;
+    // Next legal step toward the door, for the mid-stride freeze.
+    return hint(state);
   };
-  // Take the next real step along the solution and freeze mid-stride, so
-  // the cover shot shows the keeper actually walking: legs split, lantern
+  // Take one more real step and freeze mid-stride: legs split, lantern
   // swinging, body risen between footfalls.
   const stageWalk = (nextAction) => {
-    if (!nextAction || nextAction === 'wait') return;
+    if (!nextAction || nextAction === 'wait' || step(state, nextAction)?.state.won) {
+      anim.frozen = true; return; // never stage the win overlay
+    }
     doAction(nextAction);
-    anim.gaitAmp = 0.95; // as if mid-route, already in full stride
-    for (let i = 0; i < 8; i++) update(1 / 60); // ~0.13s into the stride
+    anim.gaitAmp = 0.95;
+    for (let i = 0; i < 8; i++) update(1 / 60);
     anim.frozen = true;
   };
   if (kind === 'cover') {
-    startLevel(7); // Beast and Bridge: planks, beast, shards, big harbour
-    stageWalk(playPrefix(0.42));
-  } else if (kind === 'dual') {
-    startLevel(8); // Twin Lights
-    playPrefix(0.45);
+    startLevel(7); // Beast and Bridge: beast, bridges, shards done, door open
+    stageWalk(playRoute(1));
+  } else if (kind === 'crossed') {
+    startLevel(9); // Crossed Beams: twin beams + tide gates + fog planks
+    stageWalk(playRoute(1));
   } else if (kind === 'endless') {
-    startLevel(-1, seed || 7);
-    playPrefix(0.4);
+    startLevel(-1, seed || 7); // seeded rock-maze harbour
+    stageWalk(playRoute(1));
   } else if (kind === 'urgent') {
-    startLevel(11); // Keeper's Night in the final 10% of the tide clock
-    playPrefix(0.5);
+    startLevel(11); // Keeper's Night, door open, final 10% of the tide clock
+    playRoute(1);
     elapsed = parTime * 0.94;
     urgent = true;
     document.body.classList.add('urgent');
     $('timerChip').classList.add('urgent');
     updateHud();
-  } else if (kind === 'crossed') {
-    startLevel(9); // Crossed Beams: twin beams + tide gates + fog planks
-    playPrefix(0.45);
+    anim.frozen = true;
   } else if (kind === 'levels') {
     startLevel(8);
-    playPrefix(0.3);
     progress.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 2, 7: 1 };
     showMenu();
   }

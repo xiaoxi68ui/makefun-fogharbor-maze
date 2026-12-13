@@ -176,16 +176,81 @@ export function createRenderer(canvas) {
       return;
     }
     if (c === '#') {
+      // Two kinds of rock: maze walls (touching a corridor) are tall,
+      // coursed stone with a cap, so the harbour reads as a maze at a
+      // glance; outer rocks stay craggy harbour silhouette with foam
+      // collars and wind-bent pines.
+      let touchesPath = false, touchesWater = false;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const n = level.tiles[y + dy]?.[x + dx];
+        if (n && '.pfgGLl'.includes(n)) touchesPath = true;
+        if (n === '~') touchesWater = true;
+      }
+      if (touchesPath) {
+        const hgt = 30 + hash(x, y, 9) * 7;
+        const base = lit ? '#4c5c66' : '#2f3f49';
+        const [cx, cy] = block(x, y, hgt, hgt + 12, shade(base, 1.38), shade(base, 0.66), shade(base, 0.88), 1.5);
+        // Stone courses + staggered joints on both side faces.
+        ctx.strokeStyle = 'rgba(12,24,32,0.45)';
+        ctx.lineWidth = 1.1 * s;
+        const hw = (TW / 2 - 1.5) * s, hh = (TH / 2 - 0.75) * s;
+        for (const f of [0.34, 0.67]) {
+          const dy = (hgt + 12) * f * s;
+          ctx.beginPath();
+          ctx.moveTo(cx - hw, cy + dy); ctx.lineTo(cx, cy + hh + dy); ctx.lineTo(cx + hw, cy + dy);
+          ctx.stroke();
+        }
+        for (let i = -2; i <= 2; i++) {
+          if (i === 0) continue;
+          const jx = cx + i * hw * 0.42;
+          const jy = cy + hh * (1 - Math.abs(i) * 0.42);
+          ctx.beginPath();
+          ctx.moveTo(jx, jy + (hgt + 12) * 0.34 * s);
+          ctx.lineTo(jx, jy + (hgt + 12) * 0.67 * s);
+          ctx.stroke();
+        }
+        // Cap stones: a lighter rim diamond + moss in the joints.
+        ctx.strokeStyle = lit ? 'rgba(255,233,190,0.55)' : 'rgba(190,215,230,0.35)';
+        ctx.lineWidth = 1.6 * s;
+        diamond(cx, cy, s, 2.5); ctx.stroke();
+        if (hash(x, y, 21) > 0.5) {
+          ctx.fillStyle = lit ? 'rgba(110,160,110,0.75)' : 'rgba(70,110,80,0.7)';
+          for (let i = 0; i < 3; i++) {
+            const gx = cx + (hash(x, y, 30 + i) - 0.5) * TW * 0.5 * s;
+            const gy = cy + (hash(x, y, 40 + i) - 0.5) * TH * 0.4 * s;
+            ctx.beginPath(); ctx.ellipse(gx, gy, 4.6 * s, 2.2 * s, 0, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+        // A harbour lantern post on a few wall corners, warm against stone.
+        if (hash(x, y, 63) > 0.86) {
+          ctx.fillStyle = '#2e3c44';
+          ctx.fillRect(cx - 1.6 * s, cy - 17 * s, 3.2 * s, 17 * s);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const g = ctx.createRadialGradient(cx, cy - 20 * s, 1, cx, cy - 20 * s, 20 * s);
+          g.addColorStop(0, 'rgba(255,205,110,0.75)');
+          g.addColorStop(1, 'rgba(255,205,110,0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(cx - 20 * s, cy - 40 * s, 40 * s, 40 * s);
+          ctx.restore();
+          ctx.fillStyle = '#ffe2a0';
+          ctx.fillRect(cx - 3 * s, cy - 23 * s, 6 * s, 6.5 * s);
+          ctx.strokeStyle = '#2e3c44';
+          ctx.lineWidth = 1.3 * s;
+          ctx.strokeRect(cx - 3.8 * s, cy - 24 * s, 7.6 * s, 8.5 * s);
+        }
+        return;
+      }
       const hgt = 9 + hash(x, y, 9) * 27;
       const base = lit ? '#4d5d66' : '#2f404b';
       const [cx, cy] = block(x, y, hgt, hgt + 14, shade(base, 1.25), shade(base, 0.72), shade(base, 0.92), 3);
-      // Foam collar where rock meets water.
-      ctx.strokeStyle = 'rgba(190,225,242,0.28)';
-      ctx.lineWidth = 1.5 * s;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy + (hgt + 12) * s, TW * 0.44 * s, TH * 0.40 * s, 0, 0.15 * Math.PI, 0.85 * Math.PI);
-      ctx.stroke();
-      // A wind-bent pine on some rocks.
+      if (touchesWater) {
+        ctx.strokeStyle = 'rgba(190,225,242,0.28)';
+        ctx.lineWidth = 1.5 * s;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + (hgt + 12) * s, TW * 0.44 * s, TH * 0.40 * s, 0, 0.15 * Math.PI, 0.85 * Math.PI);
+        ctx.stroke();
+      }
       if (hash(x, y, 31) > 0.74) {
         ctx.fillStyle = '#3a2c1c';
         ctx.fillRect(cx - 1.8 * s, cy - 12 * s, 3.6 * s, 12 * s);
@@ -197,7 +262,6 @@ export function createRenderer(canvas) {
           ctx.closePath(); ctx.fill();
         }
       }
-      // Rock facets + a tuft of harbour grass on some.
       ctx.fillStyle = 'rgba(255,255,255,0.10)';
       ctx.beginPath();
       ctx.moveTo(cx, cy - 8 * s); ctx.lineTo(cx + 12 * s, cy + 3 * s); ctx.lineTo(cx - 4 * s, cy + 5 * s);
@@ -216,7 +280,7 @@ export function createRenderer(canvas) {
     }
     if (c === '.') {
       const warm = lit ? 1.18 : 0.82;
-      const top = shade('#66757c', warm * (0.94 + hash(x, y, 4) * 0.12));
+      const top = shade((x + y) % 2 ? '#7d8b91' : '#6b7a81', warm * (0.95 + hash(x, y, 4) * 0.10));
       const [cx, cy] = block(x, y, 10, 24, top, shade('#3c4a52', warm), shade('#4c5c64', warm), 1);
       // Stone seams + wet sheen in the beam.
       ctx.strokeStyle = 'rgba(20,32,40,0.35)';
@@ -499,7 +563,21 @@ export function createRenderer(canvas) {
       grad.addColorStop(0, 'rgba(255,217,138,0)');
       grad.addColorStop(1, `rgba(255,217,138,${pulse})`);
       ctx.fillStyle = grad;
-      ctx.fillRect(cx - 13 * s, cy - 150 * s, 26 * s, 150 * s);
+      ctx.fillRect(cx - 17 * s, cy - 165 * s, 34 * s, 165 * s);
+      ctx.restore();
+    }
+    if (unlocked && !view.reduce) {
+      // Rising motes in the light pillar: the open door advertises itself.
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 14; i++) {
+        const ph = (t * 0.16 + hash(i, 91)) % 1;
+        const px = cx + (hash(i, 92) - 0.5) * 30 * s + Math.sin(t * 1.7 + i * 2.3) * 3 * s;
+        const py = cy - ph * 140 * s;
+        ctx.globalAlpha = Math.sin(ph * Math.PI) * 0.9;
+        ctx.fillStyle = i % 3 ? '#ffd98a' : '#7de8ff';
+        ctx.beginPath(); ctx.arc(px, py, (1.4 + hash(i, 93) * 1.8) * s, 0, Math.PI * 2); ctx.fill();
+      }
       ctx.restore();
     }
     // Stone arch + door.
@@ -617,6 +695,22 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.moveTo(cx - 9 * s, cy - 42 * s); ctx.lineTo(cx + 9 * s, cy - 42 * s); ctx.lineTo(cx, cy - 50 * s);
     ctx.closePath(); ctx.fill();
+    if (lit) {
+      // Warm pool on the stones + a star mark, so a lit beacon reads
+      // from across the harbour (and in a screenshot thumbnail).
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const pool = ctx.createRadialGradient(cx, cy, 2, cx, cy, 40 * s);
+      pool.addColorStop(0, 'rgba(255,190,80,0.34)');
+      pool.addColorStop(1, 'rgba(255,190,80,0)');
+      ctx.fillStyle = pool;
+      ctx.beginPath(); ctx.ellipse(cx, cy, 40 * s, 18 * s, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#ffbe50';
+      ctx.font = `800 ${13 * s}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.fillText('✦', cx, cy - 54 * s);
+    }
   }
 
   function drawKeeper(t) {

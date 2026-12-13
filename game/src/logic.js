@@ -36,183 +36,202 @@ function angleDiff(x, y) {
 
 export const LEVELS = [
   {
-    name: 'First Light',
-    tip: 'Every step turns the beam 45°. Planks rise only in the light — wait (Space) for your moment.',
-    beam0: 4, range: 11,
+    name: "First Light",
+    tip: "Every step turns the beam 45 degrees. Planks rise only in the light \u2014 wait (Space) for your moment.",
+    beam0: 3, range: 12,
     grid: [
-      'L...#####',
-      '....pp.*#',
-      'S...pp..#',
-      '....pp.E#',
-      '####~~###',
-    ],
-    shards: [[7, 1]], beacons: [[6, 3]],
-  },
-  {
-    name: 'The Causeway',
-    tip: 'A long plank causeway. The beam sweeps — ride the light, and mind the shard on the far pier.',
-    beam0: 6, range: 12,
-    grid: [
-      'L...#######',
-      '....~~~~.*#',
-      'S....ppp...#',
-      '....~~~~..#',
-      '....~~~~.E#',
-      '###########',
-    ],
-    shards: [[9, 1]], beacons: [[4, 2], [9, 3]],
-  },
-  {
-    name: 'Tide Gate',
-    tip: 'Tide gates (teal) open only on even beam angles. Watch the dial under the lighthouse.',
-    beam0: 0, range: 12,
-    grid: [
-      'L....######',
-      '.....~...*#',
-      'S....g....#',
-      '.....~....#',
-      '.....~...E#',
-      '###########',
-    ],
-    shards: [[9, 1]], beacons: [[7, 3]],
-  },
-  {
-    name: 'Two Gates, Two Tides',
-    tip: 'Teal gates open on even angles, amber gates on odd. They are never open together — plan the wait.',
-    beam0: 2, range: 13,
-    grid: [
-      'L....~.....#',
-      '.....~..*..#',
-      'S....g..G.E#',
-      '.....~.....#',
-      '.....~..b..#',
+      'L....#.....#',
+      '.##..##.#*.#',
+      'S...#pp##.##',
+      '.##..pp.#.E#',
+      '..#.#...#..#',
+      '.#.##.#...##',
+      '.#....#.#..#',
       '############',
     ],
-    shards: [[8, 1]], beacons: [[8, 4]],
+    shards: [[9,1]], beacons: [[2,6]],
   },
   {
-    name: 'The Fog Road',
-    tip: 'Some planks hide in the fog and only exist while the beam touches them. Trust the sweep.',
-    beam0: 5, range: 12,
-    grid: [
-      'L...#######',
-      '....~f...*#',
-      'S...ff....#',
-      '....f.....#',
-      '....~f...E#',
-      '###########',
-    ],
-    shards: [[9, 1]], beacons: [[6, 2]],
-  },
-  {
-    name: 'Lantern Row',
-    tip: 'Light every harbour beacon (amber lanterns) for the third star. Shards open the door.',
+    name: "The Causeway",
+    tip: "A plank causeway over the channel, then a winding pier maze. Ride the light east, loop back for the shard.",
     beam0: 4, range: 13,
     grid: [
-      'L....~......#',
-      '.....ppp...*#',
-      'S....~..pp..#',
-      '.....ppp....#',
-      '.....~...ppE#',
+      'L...#~~#....#',
+      '.##.#~~#.#.*#',
+      'S....pp..#..#',
+      '.##.~~~~.#.E#',
+      '...#~~~~....#',
+      '.#.#~~~~#.###',
+      '.#...~~.....#',
       '#############',
     ],
-    shards: [[11, 1], [6, 3]], beacons: [[7, 1], [9, 2], [7, 4]],
+    shards: [[11,1]], beacons: [[2,6],[10,4]],
   },
   {
-    name: 'Something in the Fog',
-    tip: 'A fog beast patrols the pier, one tile per your step. If it catches you, you wake at the start.',
-    beam0: 4, range: 12,
+    name: "Tide Gate",
+    tip: "Tide gates (teal) open only on even beam angles. Watch the dial under the lighthouse.",
+    beam0: 0, range: 13,
     grid: [
-      'L....#######',
-      '.....~....*#',
-      'S....ppp...#',
-      '.....~.....#',
-      '.....~....E#',
-      '############',
-    ],
-    shards: [[10, 1]], beacons: [[8, 3]],
-    beast: { path: [[8, 1], [8, 2], [8, 3], [8, 4], [9, 4], [10, 4]] },
-  },
-  {
-    name: 'Beast and Bridge',
-    tip: 'Time the bridge and the beast together. Waiting turns the beam — and moves the beast.',
-    beam0: 4, range: 13,
-    grid: [
-      'L....~.......#',
-      '.....ppp....*#',
-      'S....~..pp...#',
-      '.....ppp.....#',
-      '.....~.....E.#',
+      'L....#......##',
+      '.##.###.##*.##',
+      'S......g..#.##',
+      '.###.##.##.E##',
+      '....#...#...##',
+      '.#.#..#...####',
+      '.#..#........#',
       '##############',
     ],
-    shards: [[12, 1], [6, 3]], beacons: [[10, 3]],
-    beast: { path: [[10, 1], [10, 2], [10, 3], [10, 4], [11, 4], [12, 4]] },
+    shards: [[10,1]], beacons: [[7,4]],
   },
   {
-    name: 'Twin Lights',
-    tip: 'A second lighthouse answers the first, its beam always opposite. Two sweeps, twice the road.',
-    beam0: 3, range: 9,
+    name: "Two Gates, Two Tides",
+    tip: "Teal gates open on even angles, amber gates on odd. They are never open together \u2014 plan the wait.",
+    beam0: 1, range: 14,
     grid: [
-      'L....~.....#',
-      '.....ppp...#',
-      'S....~..pp*#',
-      '.....ppp...#',
-      '.....~...E.#',
-      '#####~.....#',
-      '.....~....l#',
-      '############',
+      'L....#.......#',
+      '.##..#..##.*.#',
+      'S..#..g#..G#E#',
+      '.##..#...#...#',
+      '....#..#.#.#.#',
+      '.#.#..#...#.##',
+      '.#..#...#....#',
+      '##############',
     ],
-    shards: [[10, 2]], beacons: [[7, 1], [7, 5]],
+    shards: [[11,1]], beacons: [[9,6]],
   },
   {
-    name: 'Crossed Beams',
-    tip: 'Twin beams, tide gates, fog planks. Read the harbour like a clock.',
-    beam0: 6, range: 9,
+    name: "The Fog Road",
+    tip: "Some planks hide in the fog and only exist while the beam touches them. Trust the sweep.",
+    beam0: 7, range: 13,
     grid: [
-      'L....~......#',
-      '.....~f....*#',
-      'S....g..pp..#',
-      '.....~f.....#',
-      '.....~..G.E.#',
-      '#####~.......',
-      '.....~f....l#',
+      'L....#......#',
+      '.##..#f.##*##',
+      'S..#..ff....#',
+      '.##..#f..##E#',
+      '....#..#.#..#',
+      '.#.#..#.#..##',
+      '.#..#....#..#',
       '#############',
     ],
-    shards: [[11, 1], [7, 3]], beacons: [[9, 2], [7, 6]],
+    shards: [[10,1]], beacons: [[7,2]],
   },
   {
-    name: 'The Long Channel',
-    tip: 'Three shards across the channel, and the beast knows the far pier well.',
-    beam0: 2, range: 14,
+    name: "Lantern Row",
+    tip: "Light every harbour beacon (amber lanterns) for the third star. Shards open the door.",
+    beam0: 0, range: 14,
     grid: [
-      'L.....~........#',
-      '......ppp......#',
-      'S.....~..pp...*#',
-      '......ppp.......',
-      '......~..g....E#',
-      '......ppp.......',
-      '......~........#',
-      '################',
+      'L....#.......#',
+      '.##..#pp#.##*#',
+      'S..#.#.#.#...#',
+      '.##...#.pp.#E#',
+      '....#.pp.#...#',
+      '.#..##..#..###',
+      '.#....#......#',
+      '##############',
     ],
-    shards: [[14, 2], [7, 3], [11, 5]], beacons: [[9, 1], [12, 6]],
-    beast: { path: [[12, 2], [12, 3], [12, 4], [12, 5], [13, 5], [14, 5]] },
+    shards: [[12,1],[6,4]], beacons: [[7,1],[10,2],[8,6]],
+  },
+  {
+    name: "Something in the Fog",
+    tip: "A fog beast patrols the east corridor, one tile per your step. If it catches you, you wake at the start.",
+    beam0: 3, range: 13,
+    grid: [
+      'L....#......#',
+      '.##..##.##*.#',
+      'S....pp#....#',
+      '.##..#...##E#',
+      '....#..#.#..#',
+      '.#.#..#.#..##',
+      '.#..#....#..#',
+      '#############',
+    ],
+    shards: [[10,1]], beacons: [[8,4]],
+    beast: { path: [[8,2],[9,2],[10,2],[11,2]] },
+  },
+  {
+    name: "Beast and Bridge",
+    tip: "Time the bridges and the beast together. Waiting turns the beam \u2014 and moves the beast.",
+    beam0: 5, range: 14,
+    grid: [
+      'L....#.......#',
+      '.##..#ppp.##*#',
+      'S..#.#.#.#...#',
+      '.##...#.pp##E#',
+      '....#ppp.#...#',
+      '.#.##...#.#.##',
+      '.#....#......#',
+      '##############',
+    ],
+    shards: [[12,1],[6,4]], beacons: [[10,4]],
+    beast: { path: [[10,4],[11,4],[12,4]] },
+  },
+  {
+    name: "Twin Lights",
+    tip: "A second lighthouse answers the first, its beam always opposite. Two sweeps, twice the road.",
+    beam0: 0, range: 10,
+    grid: [
+      'L....#.......#',
+      '.##..#ppp.##.#',
+      'S..#.#.#.#..*#',
+      '.##...#.pp#.##',
+      '....#ppp.#...#',
+      '.#..##..#..#E#',
+      '.#....#...#..#',
+      '..#.#....#...l',
+      '##############',
+    ],
+    shards: [[12,2]], beacons: [[7,1],[7,7]],
+  },
+  {
+    name: "Crossed Beams",
+    tip: "Twin beams, tide gates, fog planks. Read the harbour like a clock.",
+    beam0: 3, range: 10,
+    grid: [
+      'L....#.......#',
+      '.##.##f#.##*.#',
+      'S.....g#.pp#.#',
+      '.###.#f...#..#',
+      '....#..#.G..E#',
+      '.#.#..#f#.#.##',
+      '.#..#....#...l',
+      '##############',
+    ],
+    shards: [[11,1],[8,3]], beacons: [[10,2],[8,6]],
+  },
+  {
+    name: "The Long Channel",
+    tip: "Three shards across the channel maze, and the beast knows the far pier well.",
+    beam0: 4, range: 16,
+    grid: [
+      'L.....#........##',
+      '.###..#ppp.###.##',
+      'S...#.##.##.#.*##',
+      '.###....#pp..#.##',
+      '....##ppp..##.E##',
+      '.#.#.#..##.g.#.##',
+      '.#.....#..#..#.##',
+      '..#.#......#....#',
+      '#################',
+    ],
+    shards: [[14,2],[7,4],[12,6]], beacons: [[9,1],[13,7]],
+    beast: { path: [[13,7],[14,7],[15,7]] },
   },
   {
     name: "Keeper's Night",
-    tip: 'Everything the fog has taught you, in one night. Bring the light home.',
-    beam0: 6, range: 10,
+    tip: "Everything the fog has taught you, in one night. Bring the light home.",
+    beam0: 7, range: 11,
     grid: [
-      'L....~.......#',
-      '.....~f.....#',
-      'S....g..pp.*#',
-      '.....~f......',
-      '.....~..G..E#',
-      '#####~.......',
-      '.....~pp....l#',
-      '##############',
+      'L....#........#',
+      '.##..#f#.###*.#',
+      'S..#..g#.pp.#.#',
+      '.##..#f....#..#',
+      '....#..#.#G.#E#',
+      '.#.#..#pp.#...#',
+      '.#..#....#..#.l',
+      '###############',
     ],
-    shards: [[11, 2], [7, 3], [7, 6]], beacons: [[9, 2], [10, 5]],
-    beast: { path: [[10, 1], [10, 2], [10, 3], [10, 4], [11, 4]] },
+    shards: [[12,1],[8,3],[8,6]], beacons: [[10,2],[11,5]],
+    beast: { path: [[11,5],[12,5],[13,5]] },
   },
 ];
 
@@ -239,7 +258,8 @@ export function parseLevel(def) {
   return {
     ...def, w, h, tiles, start, exit, light, light2,
     shards: def.shards || [], beacons: def.beacons || [],
-    cone: def.cone ?? 0.50, // beam half-angle, radians (~28.6°)
+    cone: def.cone ?? 0.66, // beam half-angle, radians (~37.8 deg): a wide sweep
+    // so a two-plank bridge stays up across the step that turns the beam
   };
 }
 
@@ -434,6 +454,47 @@ export function hint(s) {
   return r && r.actions.length ? r.actions[0] : null;
 }
 
+// Route planner for staging readable mid-game frames (screenshots, demos):
+// BFS over the full state (position x beam x shards x beacons x beast phase)
+// for a real, replayable route that has every shard in hand, at least
+// `minBeacons` beacons lit, and stops short of winning near the door.
+// Returns the action list, or null when no such route exists.
+export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
+  const optimal = solve(level)?.steps ?? 40;
+  const cycle = beastCycle(level);
+  const start = newGame(level);
+  const key = (s) => [s.x, s.y, s.a, s.shardMask, s.beaconMask, s.steps % cycle].join('|');
+  const seen = new Map([[key(start), null]]);
+  let frontier = [start];
+  let best = null;
+  const countBits = (n) => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
+  for (let depth = 0; frontier.length && depth <= optimal + maxExtra; depth++) {
+    const next = [];
+    for (const s of frontier) {
+      if (!s.won && shardsDone(s) && countBits(s.beaconMask) >= minBeacons) {
+        const dist = Math.abs(s.x - level.exit[0]) + Math.abs(s.y - level.exit[1]);
+        const beamBonus = (s.a === 0 || s.a === 1) ? 7 : (s.a === 2 || s.a === 7) ? 3 : 0;
+        const score = countBits(s.beaconMask) * 8 + beamBonus - dist * 1.2 - depth * 0.35;
+        if (!best || score > best.score) best = { score, key: key(s) };
+      }
+      for (const action of ACTION_NAMES) {
+        const r = step(s, action);
+        if (!r || r.state.won) continue;
+        const k = key(r.state);
+        if (seen.has(k)) continue;
+        seen.set(k, { prev: key(s), action });
+        next.push(r.state);
+      }
+    }
+    frontier = next;
+  }
+  if (!best) return null;
+  const actions = [];
+  let cur = best.key;
+  while (seen.get(cur)) { actions.unshift(seen.get(cur).action); cur = seen.get(cur).prev; }
+  return actions;
+}
+
 // --- Seeded endless harbours -------------------------------------------------
 // Own PRNG (mulberry32): one seed, one harbour, on every machine.
 
@@ -449,7 +510,7 @@ export function rng(seed) {
 
 function genCandidate(rand) {
   const w = 13, h = 10;
-  const g = Array.from({ length: h }, () => Array(w).fill('~'));
+  const g = Array.from({ length: h }, () => Array(w).fill('#')); // rock maze, corridors carved below
   // Carve a winding pier spine from west to east with a biased random walk.
   let x = 0, y = 2 + Math.floor(rand() * (h - 4));
   const spine = [[x, y]];
@@ -461,7 +522,7 @@ function genCandidate(rand) {
     else if (r < 0.78 && y > 1) y--;
     else if (y < h - 2) y++;
     else x++;
-    if (g[y][x] === '~') spine.push([x, y]);
+    if (g[y][x] === '#') spine.push([x, y]);
     g[y][x] = '.';
   }
   const exit = [w - 1, y];
@@ -476,7 +537,7 @@ function genCandidate(rand) {
     for (let j = 0; j < len; j++) {
       cx += dx; cy += dy;
       if (cx < 0 || cy < 0 || cx >= w || cy >= h) break;
-      if (g[cy][cx] === '~') { g[cy][cx] = '.'; branches.push([cx, cy]); }
+      if (g[cy][cx] === '#') { g[cy][cx] = '.'; branches.push([cx, cy]); }
     }
   }
   // Turn stretches of the spine into planks / fog planks / gates, keeping
@@ -491,7 +552,11 @@ function genCandidate(rand) {
   // Rocks around the rim for silhouette.
   for (let i = 0; i < w; i++) { if (rand() < 0.8) g[0][i] = '#'; if (rand() < 0.8) g[h - 1][i] = '#'; }
   g[0][0] = 'L';
-  if (g[1][0] === '#') g[1][0] = '~';
+  // Flood a few rock pockets back into harbour water for silhouette
+  // (both block movement; the maze corridors stay carved in stone).
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    if (g[y][x] === '#' && rand() < 0.16) g[y][x] = '~';
+  }
   // Shards on branch ends (fall back to spine), beacons scattered on piers.
   const pierCells = [];
   for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) {
