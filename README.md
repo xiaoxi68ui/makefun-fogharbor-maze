@@ -9,8 +9,9 @@ Entry for the make.fun bounty **“Make the best maze game”**:
 
 ## The idea
 
-You are the lighthouse keeper crossing a foggy harbour at night — and the
-maze moves when you do. **Every step you take (or every turn you wait)
+You are the lighthouse keeper crossing a foggy harbour at night — a true
+stone corridor maze of walls, dead ends and choke points, and the maze
+moves when you do. **Every step you take (or every turn you wait)
 rotates the lighthouse beam by 45°.**
 
 - **Floating planks** rise into a road only while the beam lights them;
@@ -31,12 +32,16 @@ edges, a ticking heartbeat in the music, and fog closing in at zero.
 
 ## Content
 
-- **12 handcrafted harbours** that teach one mechanism at a time:
-  beam & planks → causeway → tide gates → fog road → beacons → fog beast →
-  twin lighthouses → everything at once.
-- **Endless seeded harbours**: type any seed (same seed, same fog). Every
-  generated harbour is verified solvable by the same state-space BFS that
-  powers the hint button, with an optimal length worth playing.
+- **12 handcrafted maze harbours** (wall-dense corridors, dead-end
+  alcoves for shards and beacons, mechanism choke points) that teach one
+  mechanism at a time: beam & planks → causeway → tide gates → fog road →
+  beacons → fog beast → twin lighthouses → everything at once. Optimal
+  routes run 16–33 steps; a three-pill coach strip teaches the goal on
+  level 1 (move → planks → shards → exit).
+- **Endless seeded harbours**: type any seed (same seed, same fog).
+  Corridors are carved through rock, then verified solvable by the same
+  state-space BFS that powers the hint button, with an optimal length
+  worth playing.
 - **Three stars** per level: finish, finish near-optimally, light all
   beacons without being caught.
 - Undo, restart, BFS hint arrow, pause, reduce-motion toggle, and a fully
@@ -51,7 +56,7 @@ edges, a ticking heartbeat in the music, and fog closing in at zero.
 
 Plain static files, no build step, no network requests, no libraries.
 Everything is drawn procedurally on one canvas: isometric 2.5D harbour with
-layered water, stone piers, rising planks, striped lighthouses with
+layered water, coursed stone maze walls, stone piers, rising planks, striped lighthouses with
 volumetric light cones, fog that thins in the beam, rain, gulls, a boat,
 and a lantern-carrying keeper. All art, code, names and sounds are original
 to this entry; there are no external assets.
@@ -64,7 +69,7 @@ to this entry; there are no external assets.
 | `game/src/anim.js` | Walk springs and gait posing: velocity-preserving steps, footfalls, lantern/hat/coat secondary motion (shared by browser + tests) |
 | `game/src/main.js` | Screens, input, animation, progress, screenshot staging (`?shot=cover\|crossed\|dual\|urgent\|endless`) |
 | `game/src/audio.js` | Procedural WebAudio sounds |
-| `tests/run.mjs` | Automated tests: every level BFS-solved and replayed, mechanics, 60-seed generator sweep |
+| `tests/run.mjs` | Automated tests (1,250): every level BFS-solved and replayed, maze-structure checks (wall density, dead ends, connectivity), screenshot-route staging, mechanics, 60-seed generator sweep |
 | `main.ts` | make.fun entry program: copies `game/` + `screenshots/` to the output dir, writes `dossier.json` |
 | `vendor/makefun-game.ts` | Official kit library, unchanged |
 
