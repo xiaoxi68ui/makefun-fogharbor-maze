@@ -158,6 +158,11 @@ export function keeperPose({
     coatLag: a * Math.sin(th - 1.05),
     scarfLag: a * Math.sin(th - 1.45) + (reduce ? 0 : idle * 0.22 * Math.sin(time * 2.3 + 1)),
     beardLag: a * 0.6 * Math.sin(th - 0.75),
+    // Shoulders counter-rotate against the hips; the head trails a beat
+    // behind the torso, the way a walking body actually stacks.
+    shoulderTwist: a * 0.09 * Math.sin(th + 0.35),
+    headLag: a * Math.sin(th - 1.7),
+    scarfFlutter: a * Math.sin(th * 2 - 2.1) + (reduce ? 0 : idle * 0.3 * Math.sin(time * 3.1)),
     breath,
     // Shadow tightens and lightens as the body rises off the ground.
     shadowScale: 1 - bob * 0.028,

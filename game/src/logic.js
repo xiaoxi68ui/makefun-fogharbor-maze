@@ -5,12 +5,20 @@
 // Every action (a step, or waiting) rotates the lighthouse beam by 45°.
 // Planks float up only while a beam lights them; fog planks are invisible
 // until lit; tide gates open on alternate beam angles; a fog beast patrols
-// some piers; late levels add a second, anti-phase lighthouse. Collect every
-// lens shard, then reach the lighthouse door.
+// some piers; late levels add a second, anti-phase lighthouse. The long
+// campaign adds brass keys and locked doors, moon-gate portals, sliding
+// drift stones, one-way currents, cracked piers that fall behind you,
+// collectible light motes and tide-trial clocks. Collect every lens
+// shard, then reach the lighthouse door.
 
 export const ACTIONS = {
   N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0], wait: [0, 0],
+  anchor: [0, 0], lantern: [0, 0], whistle: [0, 0],
+  prism: [0, 0], bell: [0, 0], hook: [0, 0],
 };
+export const TOOL_ACTIONS = ['anchor', 'lantern', 'whistle', 'prism', 'bell', 'hook'];
+let solveCache = null; // campaign generation solves during module init
+export const CURRENT_DIRS = { '>': [1, 0], '<': [-1, 0], '^': [0, -1], v: [0, 1] };
 export const ACTION_NAMES = ['N', 'S', 'E', 'W', 'wait'];
 
 // Beam angle index 0..7, 0 = east, increasing clockwise in grid space
@@ -32,7 +40,11 @@ function angleDiff(x, y) {
 //   f fog plank (invisible + sunk until lit)     g tide gate (open: even angle)
 //   G tide gate (open: odd angle)                S start   E lighthouse door
 //   L lighthouse  l second lighthouse (beam anti-phase, +4)
-// shards / beacons are overlays on tiles. beast.path is a ping-pong patrol.
+//   k brass key   D locked door (spends a key, stays open)
+//   o/O moon gates (paired portals)     > < ^ v one-way current tiles
+//   x cracked pier (falls into the harbour after you leave it)
+// shards / beacons / motes are overlays. beast.path is a ping-pong patrol.
+// movers slide one tile per turn along a two-tile track and block entry.
 
 export const LEVELS = [
   {
@@ -235,13 +247,225 @@ export const LEVELS = [
   },
 ];
 
+
+// --- Campaign: 124 harbours in 10 acts --------------------------------------
+// The first 24 harbours teach the beam, gates, fog, beast and twin lights.
+// Acts III-X add one harbour system at a time, then combine them: brass
+// keys, moon gates, drift stones, light motes, tide trials, beast country
+// and twin moons. Every generated harbour is produced from a fixed seed
+// and a fixed, offline-verified attempt: same maze on every machine, and
+// the test suite re-solves all 124 with the state-space BFS (keys, doors,
+// portals, currents, cracked piers and movers included in the state).
+export const ACTS = [
+  { name: 'Act I · First Harbours', range: [0, 12], focus: 'Beam, planks, gates, fog, beast, twin lights' },
+  { name: 'Act II · The Outer Piers', range: [12, 24], focus: 'Longer piers and meaner fog' },
+  { name: 'Act III · Brass Keys', range: [24, 36], focus: 'Keys, locked doors and first currents' },
+  { name: 'Act IV · Moon Doors', range: [36, 48], focus: 'Paired moon-gate portals' },
+  { name: 'Act V · Moving Stone', range: [48, 60], focus: 'Drift stones and cracked piers' },
+  { name: "Act VI · Collector's Tide", range: [60, 72], focus: 'Light-mote collection routes' },
+  { name: 'Act VII · Clockwork Fog', range: [72, 84], focus: 'Tide-trial clocks under pressure' },
+  { name: 'Act VIII · Beast Country', range: [84, 96], focus: 'A beast on every pier' },
+  { name: 'Act IX · Twin Moons', range: [96, 108], focus: 'Anti-phase beams, every system combined' },
+  { name: "Act X · The Keeper's Reckoning", range: [108, 124], focus: 'The longest harbours, all systems at once' },
+];
+const EXTRA_SPECS = [
+  ['Saltmarsh Steps', 101, 14, 10, {}],
+  ['The Drowned Arcade', 202, 14, 10, { fog: 0.16 }],
+  ['Gullwing Causeway', 303, 15, 10, { beast: true }],
+  ['Amber Lock', 404, 15, 11, { gates: 0.12 }],
+  ['The Widow\'s Pier', 505, 15, 11, { beast: true, fog: 0.14 }],
+  ['Harbour of Bells', 606, 16, 11, { twin: true }],
+  ['The Sunken Market', 707, 16, 11, { beast: true, gates: 0.10 }],
+  ['Vortex Channel', 808, 16, 12, { fog: 0.18 }],
+  ['The Cartographer\'s Error', 909, 17, 12, { beast: true }],
+  ['Two Moons Rising', 1111, 17, 12, { twin: true, gates: 0.10 }],
+  ['The Beast\'s Ledger', 1212, 18, 12, { beast: true, fog: 0.15 }],
+  ['Dawn Watch', 1313, 18, 12, { twin: true, beast: true, gates: 0.10 }],
+];
+// Offline-verified generator attempts for levels 25-124 (one per harbour).
+// Each was accepted only after BFS proved it solvable with its act's new
+// mechanic present and reachable; see tests/run.mjs section 25.
+const CAMPAIGN_ATTEMPTS = [
+  2, 0, 0, 0, 3, 4, 0, 3, 0, 1, 2, 5,
+  0, 2, 0, 0, 0, 0, 0, 0, 2, 1, 4, 1,
+  3, 0, 6, 0, 1, 0, 0, 1, 2, 4, 0, 1,
+  0, 1, 3, 0, 0, 1, 0, 0, 8, 1, 0, 0,
+  0, 2, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0,
+  0, 0, 2, 3, 2, 0, 1, 3, 0, 0, 6, 2,
+  0, 0, 0, 0, 3, 1, 0, 1, 0, 5, 1, 0,
+  34, 13, 1, 11, 24, 23, 12, 3, 16, 42, 50, 17,
+  19, 38, 47, 16,
+];
+const NAME_A = ['Brass', 'Moonlit', 'Salt', 'Amber', 'Velvet', 'Iron', 'Pearl',
+  'Storm', 'Quiet', 'Copper', 'Silver', 'Lantern', 'Fogbound', 'Tidal',
+  'Gull', 'Anchor', 'Prism', 'Drift', 'Echo', 'Dawn'];
+const NAME_B = ['Keyway', 'Moon Gate', 'Ledger', 'Causeway', 'Arcade', 'Steps',
+  'Channel', 'Market', 'Pier', 'Stair', 'Vault', 'Crossing', 'Harbour',
+  'Watch', 'Gatehouse', 'Spur', 'Landing', 'Reach', 'Lock', 'Quay'];
+const MECHANIC_TIPS = {
+  key: 'Find the brass key before the locked door — the detour is the puzzle.',
+  portal: 'Moon gates come in pairs: step in here, step out across the harbour.',
+  mover: 'Drift stones slide one tile per turn and block the track. Time the gap.',
+  cracked: 'Cracked piers fall behind you. Cross once, and mean it.',
+  motes: "Collector's tide: gather every light mote for the collector bonus.",
+  trial: 'Tide trial: the clock is tight. Route Math first, heroics second.',
+  current: 'Currents carry you one extra tile. Ride them, do not fight them.',
+  beast: 'The beast patrols here. Whistle it still or route around its beat.',
+  twin: 'Twin beams sweep in anti-phase. Two roads rise at once.',
+  plain: 'Read the dead-end odds before you commit to a corridor.',
+};
+export function campaignSpecs() {
+  const specs = [];
+  for (let act = 2; act < 10; act++) {
+    const [from, to] = ACTS[act].range;
+    for (let i = from; i < to; i++) {
+      const local = i - from;
+      const opts = { fog: 0.10 + act * 0.008, gates: 0.07 + (local % 3) * 0.02,
+        shards: act >= 7 && act < 9 && local % 3 === 2 ? 4 : 3, beacons: local % 4 === 3 ? 3 : 2 };
+      let primary = 'plain';
+      if (act === 2) {
+        opts.keyDoor = true; primary = 'key';
+        if (local % 3 === 1) opts.currents = 3;
+        if (local % 4 === 3) opts.beast = true;
+      } else if (act === 3) {
+        opts.portal = true; primary = 'portal';
+        if (local % 2 === 0) opts.keyDoor = true;
+        if (local % 3 === 1) opts.currents = 3;
+        if (local % 3 === 2) opts.beast = true;
+        if (local === 11) opts.twin = true;
+      } else if (act === 4) {
+        opts.movers = local % 3 === 2 ? 2 : 1; primary = 'mover';
+        if (local % 2 === 0) { opts.cracked = 3; if (local % 4 === 2) primary = 'cracked'; }
+        if (local % 3 === 0) opts.keyDoor = true;
+        if (local % 4 === 1) opts.portal = true;
+        if (local % 3 === 2) opts.beast = true;
+      } else if (act === 5) {
+        opts.motes = 5 + (local % 3); primary = 'motes';
+        if (local % 2 === 0) opts.currents = 3;
+        if (local % 3 === 0) opts.portal = true;
+        if (local % 4 === 1) opts.keyDoor = true;
+        if (local % 3 === 2) opts.cracked = 3;
+        if (local % 4 === 3) opts.beast = true;
+      } else if (act === 6) {
+        opts.trial = true; primary = 'trial'; opts.gates = 0.13;
+        if (local % 2 === 0) opts.movers = 1;
+        if (local % 3 === 0) opts.beast = true;
+        if (local % 3 === 1) opts.currents = 3;
+        if (local % 2 === 1) opts.motes = 5;
+        if (local % 4 === 2) opts.keyDoor = true;
+      } else if (act === 7) {
+        opts.beast = true; opts.fog = 0.16; primary = 'beast';
+        if (local % 2 === 0) opts.portal = true;
+        if (local % 3 === 0) opts.keyDoor = true;
+        if (local % 3 === 1) opts.movers = 1;
+        if (local % 4 === 2) opts.cracked = 3;
+        if (local % 4 === 3) opts.currents = 3;
+      } else if (act === 8) {
+        opts.twin = true; primary = 'twin';
+        if (local % 2 === 0) opts.keyDoor = true;
+        if (local % 3 !== 1) opts.portal = true;
+        if (local % 3 === 0) opts.movers = 1;
+        if (local % 4 === 1) opts.motes = 6;
+        if (local % 4 === 3) opts.beast = true;
+        if (local % 5 === 2) opts.cracked = 3;
+      } else {
+        opts.keyDoor = true; opts.portal = true; opts.movers = 1;
+        opts.motes = 5; opts.currents = 2; opts.cracked = 2;
+        opts.beast = local % 2 === 0; opts.twin = local % 3 !== 1;
+        opts.trial = local % 3 === 0; opts.fog = 0.17; opts.gates = 0.12;
+        primary = ['key', 'portal', 'mover', 'motes', 'trial', 'beast', 'twin'][local % 7];
+        if (primary === 'trial' && !opts.trial) primary = 'motes';
+        if (primary === 'beast' && !opts.beast) primary = 'portal';
+        if (primary === 'twin' && !opts.twin) primary = 'key';
+      }
+      const w = Math.min(20, 14 + act - 2 + (local % 3));
+      const h = Math.min(13, 10 + Math.floor((act - 2) / 2) + (local % 2));
+      const name = `${NAME_A[i % NAME_A.length]} ${NAME_B[Math.floor(i / NAME_A.length) % NAME_B.length]}`;
+      specs.push({ name, seed: 5000 + i * 137, w, h, opts, primary,
+        attempt: CAMPAIGN_ATTEMPTS[i - 24] || 0 });
+    }
+  }
+  return specs;
+}
+function campaignExtra() {
+  const outer = EXTRA_SPECS.map(([name, seed, w, h, opts]) => {
+    for (let attempt = 0; attempt < 400; attempt++) {
+      const rand = rng((seed * 2654435761 + attempt * 40503) >>> 0);
+      const def = genCandidate(rand, { w, h, ...opts });
+      def.name = name;
+      def.tip = 'Act II: longer piers, meaner fog. Route Math is your friend — read the dead-end odds.';
+      def.range = Math.max(w, h) + 2;
+      const level = parseLevel(def);
+      if (!level.start || !level.exit || level.shards.length < 2 || !level.beacons.length) continue;
+      if (opts.beast && !level.beast) continue;
+      if (opts.twin && !level.light2) continue;
+      let dead = 0, walls = 0;
+      for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
+        if (level.tiles[y][x] === '#') walls++;
+        if (level.tiles[y][x] !== '.') continue;
+        let n = 0;
+        for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const c = level.tiles[y + dy]?.[x + dx];
+          if (c && c !== '#' && c !== '~') n++;
+        }
+        if (n === 1) dead++;
+      }
+      if (dead < 4 || walls / (level.w * level.h) < 0.34) continue;
+      const sol = solve(level);
+      if (sol && sol.steps >= 20 && sol.steps <= 80) return def;
+    }
+    return { ...LEVELS[0], name };
+  });
+  const longCampaign = campaignSpecs().map(({ name, seed, w, h, opts, primary, attempt }) => {
+    const rand = rng((seed * 2654435761 + attempt * 40503) >>> 0);
+    const def = genCandidate(rand, { w, h, ...opts });
+    def.name = name;
+    def.tip = MECHANIC_TIPS[primary];
+    def.range = Math.max(w, h) + 2;
+    def.primary = primary;
+    return def;
+  });
+  return [...outer, ...longCampaign];
+}
+LEVELS.push(...campaignExtra());
+LEVELS.forEach((lv, i) => {
+  lv.act = ACTS.findIndex((act) => i >= act.range[0] && i < act.range[1]);
+  lv.actName = ACTS[lv.act].name;
+  // Real floor structure: 31 floors x 4 harbours = 124. Each act is
+  // exactly three floors (the final act four), so floor, act and level
+  // numbering can never disagree.
+  lv.floor = Math.floor(i / 4);
+  lv.chamber = (i % 4) + 1;
+});
+export const FLOOR_NAMES = [
+  'First Landing', 'Gatehouse', 'Fog Stair', 'Outer Pier', 'Bell Landing',
+  'Dawn Gallery', 'Brass Vault', 'Key Gallery', 'Locksmith Row',
+  'Moon Landing', 'Portal Gallery', 'Silver Crossing', 'Drift Gallery',
+  'Stone Track', 'Cracked Landing', 'Mote Gallery', 'Collector Stair',
+  'Jar Landing', 'Clock Gallery', 'Trial Stair', 'Fog Clock',
+  'Beast Landing', 'Patrol Gallery', 'Ledger Stair', 'Twin Landing',
+  'Moon Gallery', 'Prism Stair', 'Reckoning Landing', 'Iron Gallery',
+  'Final Stair', 'Dawn Watch',
+];
+export const FLOORS = FLOOR_NAMES.map((name, floor) => {
+  const range = [floor * 4, floor * 4 + 4];
+  const act = LEVELS[range[0]].act;
+  const mechanics = [...new Set(LEVELS.slice(range[0], range[1])
+    .map((lv) => lv.primary || (lv.beast ? 'beast' : lv.light2 ? 'twin' : 'plain')))];
+  return { floor, name, range, act, actName: ACTS[act].name,
+    focus: ACTS[act].focus, mechanics };
+});
+LEVELS.forEach((lv) => { lv.floorName = FLOORS[lv.floor].name; });
+
 // --- Parsing -----------------------------------------------------------------
 
 export function parseLevel(def) {
   const h = def.grid.length;
   const w = Math.max(...def.grid.map((r) => r.length));
   const tiles = [];
+  const keys = [], doors = [], cracked = [];
   let start = null, exit = null, light = null, light2 = null;
+  let portalA = null, portalB = null;
   for (let y = 0; y < h; y++) {
     const row = [];
     for (let x = 0; x < w; x++) {
@@ -251,12 +475,24 @@ export function parseLevel(def) {
       else if (c === 'L') { light = [x, y]; }
       else if (c === 'l') { light2 = [x, y]; }
       else if (c === 'b' || c === '*') { c = '.'; }
+      else if (c === 'k') keys.push([x, y]);
+      else if (c === 'D') doors.push([x, y]);
+      else if (c === 'x') cracked.push([x, y]);
+      else if (c === 'o') portalA = [x, y];
+      else if (c === 'O') portalB = [x, y];
       row.push(c);
     }
     tiles.push(row);
   }
   return {
     ...def, w, h, tiles, start, exit, light, light2,
+    keys, doors, cracked,
+    portals: portalA && portalB ? [portalA, portalB] : [],
+    motes: def.motes || [], movers: def.movers || [],
+    doorIndex: new Map(doors.map((c, i) => [c.join(','), i])),
+    crackedIndex: new Map(cracked.map((c, i) => [c.join(','), i])),
+    moverBlocked: [0, 1].map((phase) => new Set(
+      (def.movers || []).map((m, i) => m.path[(phase + (m.offset || 0) + i) % 2].join(',')))),
     shards: def.shards || [], beacons: def.beacons || [],
     cone: def.cone ?? 0.66, // beam half-angle, radians (~37.8 deg): a wide sweep
     // so a two-plank bridge stays up across the step that turns the beam
@@ -269,26 +505,47 @@ export const PARSED_LEVELS = LEVELS.map(parseLevel);
 
 // Is tile (x,y) inside a beam when the main beam angle index is `a`?
 export function isLit(level, x, y, a) {
-  const beams = [[level.light, a]];
-  if (level.light2) beams.push([level.light2, (a + 4) % 8]);
-  for (const [[lx, ly], ang] of beams) {
+  const check = (lx, ly, ang) => {
     const dx = x - lx, dy = y - ly;
     const dist = Math.hypot(dx, dy);
-    if (dist > level.range) continue;
+    if (dist > level.range) return false;
     if (dist < 0.6) return true;
-    const t = ang * Math.PI / 4;
-    if (angleDiff(Math.atan2(dy, dx), t) <= level.cone) return true;
-  }
-  return false;
+    return angleDiff(Math.atan2(dy, dx), ang * Math.PI / 4) <= level.cone;
+  };
+  if (check(level.light[0], level.light[1], a)) return true;
+  return !!(level.light2 && check(level.light2[0], level.light2[1], (a + 4) % 8));
 }
 
-// Can the keeper step onto (x,y) in the board state shown at angle `a`?
-// What you see is what you can step on: the check uses the pre-rotation angle.
-export function walkable(level, x, y, a) {
+export function moverCells(level, phase = 0) {
+  return (level.movers || []).map((m, i) => m.path[(phase + (m.offset || 0) + i) % 2]);
+}
+export function keysHeld(s) {
+  if (!s) return 0;
+  const count = (n) => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
+  return count(s.keyMask || 0) - count(s.openedMask || 0);
+}
+export function walkable(level, x, y, a, from = null) {
   if (x < 0 || y < 0 || x >= level.w || y >= level.h) return false;
   const c = level.tiles[y][x];
-  if (c === '.') return true;
-  if (c === 'p' || c === 'f') return isLit(level, x, y, a);
+  // A drift stone on its track blocks entry this turn.
+  if (from && level.moverBlocked?.[from.moverPhase || 0]?.has(x + ',' + y)) return false;
+  if (c === '.' || c === 'k' || c === 'o' || c === 'O' || CURRENT_DIRS[c]) return true;
+  if (c === 'x') {
+    if (!from) return true;
+    const i = level.crackedIndex.get(x + ',' + y) ?? -1;
+    return i < 0 || !(from.crackedMask & (1 << i));
+  }
+  if (c === 'D') {
+    if (!from) return false;
+    const i = level.doorIndex.get(x + ',' + y) ?? -1;
+    return (i >= 0 && !!(from.openedMask & (1 << i))) || keysHeld(from) > 0;
+  }
+  if (c === 'p' || c === 'f') {
+    if (isLit(level, x, y, a)) return true;
+    // Fog Lantern: planks within two tiles of the keeper stay up.
+    return !!(from && from.lanternTurns > 0 &&
+      Math.abs(x - from.x) + Math.abs(y - from.y) <= 2);
+  }
   if (c === 'g') return a % 2 === 0;
   if (c === 'G') return a % 2 === 1;
   return false;
@@ -310,14 +567,29 @@ export function beastCycle(level) {
   return 2 * (level.beast.path.length - 1);
 }
 
+export function beastAtState(s) {
+  return beastAt(s.level, s.steps + (s.beastOffset || 0));
+}
+
 // --- Game state --------------------------------------------------------------
 
-export function newGame(level) {
+export function newGame(level, mods = {}) {
   const s = {
     level, x: level.start[0], y: level.start[1],
     a: level.beam0 % 8, steps: 0, hits: 0,
-    shardMask: 0, beaconMask: 0, won: false,
+    shardMask: 0, beaconMask: 0, keyMask: 0, openedMask: 0,
+    moteMask: 0, crackedMask: 0, moverPhase: 0, won: false,
     explored: new Set(),
+    charges: {
+      anchor: 2 + (mods.anchor || 0),
+      lantern: 2 + (mods.lantern || 0),
+      whistle: 2 + (mods.whistle || 0),
+      prism: 2 + (mods.prism || 0),
+      bell: 2 + (mods.bell || 0),
+      hook: 2 + (mods.hook || 0),
+    },
+    anchored: false, lanternTurns: 0, freezeTurns: 0, beastOffset: 0,
+    scoreMult: mods.scoreMult || 1,
   };
   markExplored(s);
   collectAt(s, []);
@@ -345,42 +617,145 @@ function collectAt(s, events) {
       s.beaconMask |= 1 << i; events.push({ type: 'beacon', x, y, i });
     }
   });
+  (s.level.keys || []).forEach(([x, y], i) => {
+    if (x === s.x && y === s.y && !(s.keyMask & (1 << i))) {
+      s.keyMask |= 1 << i; events.push({ type: 'key', x, y, i });
+    }
+  });
+  (s.level.motes || []).forEach(([x, y], i) => {
+    if (x === s.x && y === s.y && !(s.moteMask & (1 << i))) {
+      s.moteMask |= 1 << i; events.push({ type: 'mote', x, y, i });
+    }
+  });
 }
 
 export function shardsDone(s) {
   return s.shardMask === (1 << s.level.shards.length) - 1;
 }
+export function motesDone(s) {
+  return !(s.level.motes || []).length ||
+    s.moteMask === (1 << s.level.motes.length) - 1;
+}
 
 // Apply one action. Returns {state, events} or null when the move is blocked
 // (bumping into rock/water/sunk plank costs nothing and does not turn the beam).
-export function step(s, action) {
+// Landing effects resolve in harbour order: locked door spends a key,
+// collectibles are gathered, currents carry, moon gates teleport, and a
+// cracked pier falls once the keeper has left it.
+export function step(s, action, light = false) {
   if (s.won) return null;
   const [dx, dy] = ACTIONS[action];
-  const nx = s.x + dx, ny = s.y + dy;
-  if (action !== 'wait' && !walkable(s.level, nx, ny, s.a)) return null;
+  let nx = s.x + dx, ny = s.y + dy;
+  const isTool = TOOL_ACTIONS.includes(action);
+  if (isTool && !(s.charges && s.charges[action] > 0)) return null;
+  if (!isTool && action !== 'wait' && !walkable(s.level, nx, ny, s.a, s)) return null;
+  // Moon Hook: grapple to the nearest beacon within five tiles.
+  let hookTarget = null;
+  if (action === 'hook') {
+    let best = Infinity;
+    for (const [bx, by] of s.level.beacons) {
+      const d = Math.abs(bx - s.x) + Math.abs(by - s.y);
+      if (d > 0 && d <= 5 && d < best) { best = d; hookTarget = [bx, by]; }
+    }
+    if (!hookTarget) return null;
+    [nx, ny] = hookTarget;
+  }
+  const frozen = action === 'bell' || (s.freezeTurns || 0) > 0;
   const ns = {
-    ...s, x: nx, y: ny, a: (s.a + 1) % 8, steps: s.steps + 1,
-    explored: new Set(s.explored),
+    ...s, x: nx, y: ny, steps: s.steps + 1,
+    // Tide Anchor holds the beam; Prism turns it back one index instead.
+    a: action === 'prism' ? (s.a + 7) % 8
+      : action === 'anchor' || s.anchored ? s.a : (s.a + 1) % 8,
+    anchored: action === 'anchor' ? true : false,
+    lanternTurns: action === 'lantern' ? 4 : Math.max(0, (s.lanternTurns || 0) - 1),
+    freezeTurns: action === 'bell' ? 3 : Math.max(0, (s.freezeTurns || 0) - 1),
+    // Whistle / Stillwater Bell: the beast misses its step this tick.
+    beastOffset: (s.beastOffset || 0) - (action === 'whistle' || frozen ? 1 : 0),
+    moverPhase: s.moverPhase || 0,
+    charges: light ? s.charges : { ...(s.charges || {}) },
+    explored: light ? s.explored : new Set(s.explored),
   };
-  const events = [{ type: action === 'wait' ? 'wait' : 'move', from: [s.x, s.y], to: [nx, ny] }];
-  collectAt(ns, events);
-  // Fog beast moves with the same tick; a catch sends the keeper home
-  // (shards and beacons stay collected, the beam keeps its new angle).
-  const beast = beastAt(s.level, ns.steps);
-  if (beast) {
-    const prev = beastAt(s.level, s.steps);
-    const caught = (beast[0] === nx && beast[1] === ny) ||
-      (prev[0] === nx && prev[1] === ny && beast[0] === s.x && beast[1] === s.y);
-    if (caught) {
-      ns.x = s.level.start[0]; ns.y = s.level.start[1]; ns.hits = s.hits + 1;
-      events.push({ type: 'caught', x: nx, y: ny });
+  if (isTool) { if (light) ns.charges = { ...s.charges }; ns.charges[action]--; }
+  const events = light ? [] : [{ type: isTool ? action : action === 'wait' ? 'wait' : 'move',
+    from: [s.x, s.y], to: [nx, ny] }];
+  const visited = [];
+  const land = () => {
+    visited.push([ns.x, ns.y]);
+    const c = s.level.tiles[ns.y][ns.x];
+    if (c === 'D') {
+      const i = s.level.doorIndex.get(ns.x + ',' + ns.y) ?? -1;
+      if (i >= 0 && !(ns.openedMask & (1 << i))) {
+        ns.openedMask |= 1 << i;
+        events.push({ type: 'door', x: ns.x, y: ns.y, i });
+      }
+    }
+    collectAt(ns, events);
+    if (!light) markExplored(ns);
+  };
+  land();
+  // Currents and portals chain, but never loop forever.
+  const seenLandings = new Set([ns.x + ',' + ns.y]);
+  for (let guard = 0; guard < 8; guard++) {
+    const c = s.level.tiles[ns.y][ns.x];
+    if (CURRENT_DIRS[c]) {
+      const [cx, cy] = CURRENT_DIRS[c];
+      const tx = ns.x + cx, ty = ns.y + cy;
+      // The current carries only onto footing that is up right now.
+      if (!walkable(s.level, tx, ty, s.a, { ...ns, x: ns.x, y: ns.y })) break;
+      events.push({ type: 'current', from: [ns.x, ns.y], to: [tx, ty], dir: c });
+      ns.x = tx; ns.y = ty; land();
+    } else if ((c === 'o' || c === 'O') && s.level.portals.length === 2) {
+      const [a, b] = s.level.portals;
+      const dest = (ns.x === a[0] && ns.y === a[1]) ? b : a;
+      if (seenLandings.has(dest.join(','))) break;
+      events.push({ type: 'portal', from: [ns.x, ns.y], to: [...dest] });
+      ns.x = dest[0]; ns.y = dest[1]; land();
+    } else break;
+    if (seenLandings.has(ns.x + ',' + ns.y) &&
+        !CURRENT_DIRS[s.level.tiles[ns.y][ns.x]]) break;
+    seenLandings.add(ns.x + ',' + ns.y);
+  }
+  // Cracked piers fall after the keeper leaves them.
+  const prevTile = s.level.tiles[s.y][s.x];
+  if (prevTile === 'x' && (ns.x !== s.x || ns.y !== s.y)) {
+    const i = s.level.crackedIndex.get(s.x + ',' + s.y) ?? -1;
+    if (i >= 0 && !(ns.crackedMask & (1 << i))) {
+      ns.crackedMask |= 1 << i;
+      events.push({ type: 'cracked', x: s.x, y: s.y, i });
     }
   }
-  markExplored(ns);
+  // Drift stones slide unless frozen or the keeper stands on the landing
+  // cell — then the stone waits, which is itself a timing tool.
+  if ((s.level.movers || []).length && !frozen) {
+    const nextPhase = (s.moverPhase || 0) ^ 1;
+    const blocked = moverCells(s.level, nextPhase)
+      .some(([mx, my]) => mx === ns.x && my === ns.y);
+    if (!blocked) {
+      ns.moverPhase = nextPhase;
+      events.push({ type: 'mover', phase: nextPhase });
+    } else {
+      events.push({ type: 'moverHeld', x: ns.x, y: ns.y });
+    }
+  }
+  // Fog beast moves with the same tick; a catch sends the keeper home
+  // (collectibles stay collected, the beam keeps its new angle).
+  const beast = beastAtState(ns);
+  if (beast) {
+    const prev = beastAtState(s);
+    const caught = (beast[0] === ns.x && beast[1] === ns.y) ||
+      (prev[0] === ns.x && prev[1] === ns.y && beast[0] === s.x && beast[1] === s.y);
+    if (caught) {
+      const cx = ns.x, cy = ns.y;
+      ns.x = s.level.start[0]; ns.y = s.level.start[1]; ns.hits = s.hits + 1;
+      events.push({ type: 'caught', x: cx, y: cy });
+    }
+  }
+  if (!light) markExplored(ns);
   if (ns.x === s.level.exit[0] && ns.y === s.level.exit[1] && shardsDone(ns)) {
     ns.won = true;
     events.push({ type: 'win' });
   }
+  void visited;
   return { state: ns, events };
 }
 
@@ -392,11 +767,18 @@ export function starBreakdown(s, optimal) {
   const beaconStar = lit === total && s.hits === 0;
   const reasons = [];
   if (!routeStar) reasons.push(`ROUTE ${s.steps} vs ${optimal ?? '?'} OPTIMAL \u2192 \u22121\u2605`);
-  if (lit < total) reasons.push(`BEACONS ${lit}/${total} \u2192 \u22121\u2605`);
+  else if (lit < total || s.hits > 0)
+    reasons.push(`ROUTE ${s.steps}/${optimal} \u00b7 ROUTE STAR KEPT`);
+  if (lit < total) reasons.push(`BEACONS ${lit}/${total} \u00b7 3RD STAR NEEDS ALL ${total} \u2192 \u22121\u2605`);
   else if (s.hits > 0) reasons.push(`CAUGHT ${s.hits}x \u2192 \u22121\u2605`);
+  const motesTotal = (s.level.motes || []).length;
+  const motes = motesTotal
+    ? [...Array(motesTotal)].filter((_, i) => s.moteMask & (1 << i)).length : 0;
+  const collector = motesTotal > 0 && motes === motesTotal;
+  if (motesTotal) reasons.push(collector ? 'ALL MOTES \u00b7 COLLECTOR' : `MOTES ${motes}/${motesTotal}`);
   return {
     stars: s.won ? 1 + (routeStar ? 1 : 0) + (beaconStar ? 1 : 0) : 0,
-    routeStar, beaconStar, lit, total, allowance,
+    routeStar, beaconStar, lit, total, allowance, motes, motesTotal, collector,
     label: reasons.length ? reasons.join(' \u00b7 ') : 'PERFECT ROUTE \u00b7 ALL BEACONS \u00b7 NO CATCH',
   };
 }
@@ -410,8 +792,9 @@ export function starsFor(s, optimal) {
 // optimal step, floored at 90s). Stars still come from steps/beacons/hits;
 // the clock only adds pressure: the final 10% is the urgent window, and at
 // zero the fog closes in (a soft fail — retry keeps all progress).
-export function parTimeFor(optimal) {
-  if (!optimal || optimal <= 0) return 120;
+export function parTimeFor(optimal, level = null) {
+  if (!optimal || optimal <= 0) return level?.trial ? 75 : 120;
+  if (level?.trial) return Math.min(180, Math.max(45, Math.round(optimal * 2.4)));
   return Math.min(300, Math.max(90, Math.round(optimal * 5)));
 }
 
@@ -429,35 +812,101 @@ export function timeState(elapsed, par) {
 // State: position × beam angle × shard mask × beast phase. Returns the
 // optimal step count and, when asked, the full action list from `from`.
 
-export function solve(level, from = null) {
+export function solve(level, from = null, opts = {}) {
   const start = from || newGame(level);
   if (start.won) return { steps: 0, actions: [] };
   const cycle = beastCycle(level);
-  const key = (s) => [s.x, s.y, s.a, s.shardMask, s.steps % cycle].join('|');
-  const seen = new Map([[key(start), null]]);
-  let frontier = [start];
-  for (let depth = 0; frontier.length; depth++) {
-    const next = [];
-    for (const s of frontier) {
-      for (const action of ACTION_NAMES) {
-        const r = step(s, action);
-        if (!r) continue;
-        const k = key(r.state);
-        if (seen.has(k)) continue;
-        seen.set(k, { prev: key(s), action });
-        if (r.state.won) {
-          const actions = [];
-          let cur = k;
-          while (seen.get(cur)) { actions.unshift(seen.get(cur).action); cur = seen.get(cur).prev; }
-          return { steps: depth + 1, actions };
-        }
-        next.push(r.state);
+  const key = (s) => {
+    let k = s.y * level.w + s.x;
+    k = k * 8 + s.a; k = k * 16 + s.shardMask; k = k * 128 + (s.moteMask || 0);
+    k = k * 4 + (s.keyMask || 0); k = k * 4 + (s.openedMask || 0);
+    k = k * 16 + (s.crackedMask || 0); k = k * 2 + (s.moverPhase || 0);
+    k = k * 4 + (s.freezeTurns || 0);
+    k = k * 16 + (((s.steps + (s.beastOffset || 0)) % cycle) + cycle) % cycle;
+    return k * 10 + (s.anchored ? 5 : 0) + Math.min(4, s.lanternTurns || 0);
+  };
+  if (!solveCache) solveCache = new WeakMap();
+  let cache = solveCache.get(level);
+  if (!cache) { cache = new Map(); solveCache.set(level, cache); }
+  const startKey = key(start) * 2 + (opts.requireMotes ? 1 : 0);
+  if (cache.has(startKey)) return cache.get(startKey);
+  // A* over the full rule state. The heuristic is the Manhattan route
+  // through every uncollected shard to the door — admissible only when
+  // nothing can move the keeper more than one tile per action, so it is
+  // disabled on portal/current/beast harbours (plain Dijkstra there).
+  const flat = level.tiles.flat().join('');
+  const canShortcut = !!level.beast || level.portals.length > 0 || /[><^v]/.test(flat);
+  const hCache = new Map();
+  const heuristic = (s) => {
+    if (canShortcut) return 0;
+    const hk = (s.y * level.w + s.x) * 16 + s.shardMask;
+    if (hCache.has(hk)) return hCache.get(hk);
+    const targets = level.shards.filter((_, i) => !(s.shardMask & (1 << i)));
+    const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+    let best = Infinity;
+    const permute = (rest, at, acc) => {
+      if (!rest.length) { best = Math.min(best, acc + dist(at, level.exit)); return; }
+      rest.forEach((t, i) => permute(rest.filter((_, j) => j !== i), t, acc + dist(at, t)));
+    };
+    permute(targets, [s.x, s.y], 0);
+    hCache.set(hk, best);
+    return best;
+  };
+  const seen = new Map([[startKey, null]]);
+  const bestDepth = new Map([[startKey, 0]]);
+  // Binary heap of [f, depth, state, key].
+  const heap = [[heuristic(start), 0, start, startKey]];
+  const push = (node) => {
+    heap.push(node);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const parent = (i - 1) >> 1;
+      if (heap[parent][0] <= heap[i][0]) break;
+      [heap[parent], heap[i]] = [heap[i], heap[parent]]; i = parent;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, r = l + 1;
+        let m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        [heap[m], heap[i]] = [heap[i], heap[m]]; i = m;
       }
     }
-    frontier = next;
-    if (depth > 400) break;
+    return top;
+  };
+  let result = null, expansions = 0;
+  while (heap.length) {
+    const [, depth, s, sk] = pop(); expansions++;
+    if (depth > (bestDepth.get(sk) ?? Infinity)) continue;
+    if (depth > 400 || (opts.maxExpansions && expansions > opts.maxExpansions)) break;
+    for (const action of ACTION_NAMES) {
+      const r = step(s, action, true);
+      if (!r) continue;
+      const k = key(r.state);
+      if ((bestDepth.get(k) ?? Infinity) <= depth + 1) continue;
+      bestDepth.set(k, depth + 1);
+      seen.set(k, { prev: sk, action });
+      if (r.state.won && (!opts.requireMotes || motesDone(r.state))) {
+        const actions = [];
+        let cur = k;
+        while (seen.get(cur)) { actions.unshift(seen.get(cur).action); cur = seen.get(cur).prev; }
+        result = { steps: depth + 1, actions, expansions };
+        heap.length = 0;
+        break;
+      }
+      push([depth + 1 + heuristic(r.state), depth + 1, r.state, k]);
+    }
   }
-  return null;
+  if (cache.size > 4000) cache.clear();
+  cache.set(startKey, result);
+  return result;
 }
 
 // Next best action from a live state (the Hint button), or null.
@@ -475,7 +924,13 @@ export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
   const optimal = solve(level)?.steps ?? 40;
   const cycle = beastCycle(level);
   const start = newGame(level);
-  const key = (s) => [s.x, s.y, s.a, s.shardMask, s.beaconMask, s.steps % cycle].join('|');
+  const key = (s) => {
+    let k = s.y * level.w + s.x;
+    k = k * 8 + s.a; k = k * 16 + s.shardMask; k = k * 128 + (s.moteMask || 0); k = k * 8 + s.beaconMask;
+    k = k * 4 + (s.keyMask || 0); k = k * 4 + (s.openedMask || 0);
+    k = k * 16 + (s.crackedMask || 0); k = k * 2 + (s.moverPhase || 0);
+    return k * 16 + (((s.steps + (s.beastOffset || 0)) % cycle) + cycle) % cycle;
+  };
   const seen = new Map([[key(start), null]]);
   let frontier = [start];
   let best = null;
@@ -490,7 +945,7 @@ export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
         if (!best || score > best.score) best = { score, key: key(s) };
       }
       for (const action of ACTION_NAMES) {
-        const r = step(s, action);
+        const r = step(s, action, true);
         if (!r || r.state.won) continue;
         const k = key(r.state);
         if (seen.has(k)) continue;
@@ -516,12 +971,94 @@ export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
 export const TOOLS = [
   { id: 'chalk', name: 'Chalk Route', key: 'C', blurb: 'Gold line: next 8 optimal steps' },
   { id: 'preview', name: 'Beam Preview', key: 'B', blurb: 'Ghost beam: what rises next turn' },
-  { id: 'intent', name: 'Beast Intent', key: 'V', blurb: 'Red arrow: where the beast steps next' },
+  { id: 'intent', name: 'Beast Intent', key: 'V', blurb: 'Arrow: where the beast steps next' },
+  { id: 'anchor', name: 'Tide Anchor', key: 'T', blurb: 'Hold the beam still for your next move' },
+  { id: 'lantern', name: 'Fog Lantern', key: 'F', blurb: 'Planks near you stay up for 4 turns' },
+  { id: 'whistle', name: 'Echo Whistle', key: 'E', blurb: 'The fog beast misses its next step' },
+  { id: 'prism', name: 'Prism Lens', key: 'Q', blurb: 'Turn the beam back 45 degrees' },
+  { id: 'bell', name: 'Stillwater Bell', key: 'G', blurb: 'Beast and drift stones freeze 3 turns' },
+  { id: 'hook', name: 'Moon Hook', key: 'J', blurb: 'Grapple to the nearest beacon (5 tiles)' },
 ];
+// Relics: earned from campaign progress, each with a real, applied effect.
+// Unlocks read total stars / harbours cleared from the save, spread across
+// the full 124-harbour campaign so late acts keep paying out.
+export const RELICS = [
+  { id: 'brass-compass', name: 'Brass Compass', icon: '🧭', need: { cleared: 1 }, effect: '+1 chalk charge', mods: { chalk: 1 } },
+  { id: 'tide-anchor-charm', name: 'Anchor Charm', icon: '⚓', need: { cleared: 3 }, effect: '+1 tide anchor', mods: { anchor: 1 } },
+  { id: 'storm-lantern', name: 'Storm Lantern', icon: '🏮', need: { cleared: 5 }, effect: '+1 fog lantern', mods: { lantern: 1 } },
+  { id: 'echo-bell', name: 'Echo Bell', icon: '🔔', need: { cleared: 7 }, effect: '+1 echo whistle', mods: { whistle: 1 } },
+  { id: 'keeper-ledger', name: "Keeper's Ledger", icon: '📒', need: { stars: 12 }, effect: '+10% score', mods: { scoreMult: 0.10 } },
+  { id: 'hourglass-tide', name: 'Tide Hourglass', icon: '⏳', need: { stars: 18 }, effect: '+15% tide clock', mods: { parMult: 0.15 } },
+  { id: 'gilded-chalk', name: 'Gilded Chalk', icon: '✎', need: { stars: 24 }, effect: '+1 chalk charge', mods: { chalk: 1 } },
+  { id: 'iron-anchor', name: 'Iron Anchor', icon: '⚙', need: { cleared: 12 }, effect: '+1 tide anchor', mods: { anchor: 1 } },
+  { id: 'dawn-lens', name: 'Dawn Lens', icon: '◆', need: { cleared: 15 }, effect: '+1 fog lantern, +10% score', mods: { lantern: 1, scoreMult: 0.10 } },
+  { id: 'beast-bell', name: 'Beast Bell', icon: '♞', need: { cleared: 18 }, effect: '+1 echo whistle', mods: { whistle: 1 } },
+  { id: 'harbour-atlas', name: 'Harbour Atlas', icon: '🗺', need: { stars: 48 }, effect: '+15% tide clock', mods: { parMult: 0.15 } },
+  { id: 'brass-keyring', name: 'Brass Keyring', icon: '⚿', need: { cleared: 30 }, effect: '+1 prism lens', mods: { prism: 1 } },
+  { id: 'moon-hook', name: 'Moon Hook', icon: '☾', need: { cleared: 42 }, effect: '+1 moon hook', mods: { hook: 1 } },
+  { id: 'stillwater-bell', name: 'Stillwater Bell', icon: '◉', need: { cleared: 54 }, effect: '+1 stillwater bell', mods: { bell: 1 } },
+  { id: 'mote-jar', name: 'Mote Jar', icon: '✧', need: { stars: 150 }, effect: '+15% score', mods: { scoreMult: 0.15 } },
+  { id: 'trial-hourglass', name: 'Trial Hourglass', icon: '⌛', need: { cleared: 72 }, effect: '+20% tide clock', mods: { parMult: 0.20 } },
+  { id: 'prism-array', name: 'Prism Array', icon: '△', need: { stars: 210 }, effect: '+1 prism, +1 chalk', mods: { prism: 1, chalk: 1 } },
+  { id: 'beast-ward', name: 'Beast Ward', icon: '♜', need: { cleared: 90 }, effect: '+1 whistle, +1 bell', mods: { whistle: 1, bell: 1 } },
+  { id: 'twin-lens', name: 'Twin Lens', icon: '✦✦', need: { cleared: 102 }, effect: '+1 lantern, +1 hook', mods: { lantern: 1, hook: 1 } },
+  { id: 'atlas-master', name: 'Atlas Master', icon: '✚', need: { stars: 300 }, effect: '+20% score, +10% clock', mods: { scoreMult: 0.20, parMult: 0.10 } },
+  { id: 'reckoning-anchor', name: 'Reckoning Anchor', icon: '⚓⚓', need: { cleared: 114 }, effect: '+1 anchor, +1 prism', mods: { anchor: 1, prism: 1 } },
+  { id: 'keeper-crown', name: "Keeper's Crown", icon: '♛', need: { stars: 345 }, effect: '+25% score', mods: { scoreMult: 0.25 } },
+  { id: 'first-light', name: 'First Light', icon: '✦', need: { cleared: 124 }, effect: '+25% score, +1 every tool', mods: { scoreMult: 0.25, chalk: 1, anchor: 1, lantern: 1, whistle: 1, prism: 1, bell: 1, hook: 1 } },
+  { id: 'dawn-watch', name: 'Dawn Watch', icon: '☀', need: { stars: 372 }, effect: '+30% score, +15% clock', mods: { scoreMult: 0.30, parMult: 0.15 } },
+];
+export function unlockedRelics(progress = {}) {
+  const stars = Object.values(progress.stars || {}).reduce((a, b) => a + (b || 0), 0);
+  const cleared = Object.values(progress.stars || {}).filter((v) => v > 0).length;
+  return RELICS.filter((r) =>
+    (r.need.stars === undefined || stars >= r.need.stars) &&
+    (r.need.cleared === undefined || cleared >= r.need.cleared));
+}
+export function relicMods(progress = {}) {
+  const mods = { chalk: 0, anchor: 0, lantern: 0, whistle: 0, prism: 0, bell: 0,
+    hook: 0, parMult: 1, scoreMult: 1 };
+  for (const r of unlockedRelics(progress)) {
+    for (const [k, v] of Object.entries(r.mods)) {
+      if (k === 'parMult' || k === 'scoreMult') mods[k] += v;
+      else mods[k] += v;
+    }
+  }
+  return mods;
+}
 export const CONTENT_STATS = {
-  mazes: 12, endless: true, tools: TOOLS.length, stars: 36,
-  titleLine: '12 mazes + endless · 3 keeper tools · 36 stars',
+  mazes: PARSED_LEVELS.length, floors: FLOORS.length, acts: ACTS.length, endless: true,
+  tools: TOOLS.length, relics: RELICS.length, stars: PARSED_LEVELS.length * 3,
+  titleLine: '124 mazes · 31 floors · 10 acts + endless · 9 keeper tools · 24 relics · 372 stars',
 };
+// Live score: shards and beacons pay, efficiency pays, catches cost.
+export function scoreFor(s, optimal = null, elapsed = 0) {
+  const shards = s.level.shards.filter((_, i) => s.shardMask & (1 << i)).length;
+  const beacons = s.level.beacons.filter((_, i) => s.beaconMask & (1 << i)).length;
+  const motes = (s.level.motes || []).filter((_, i) => s.moteMask & (1 << i)).length;
+  const moteBonus = motes * 75 + (motes && motes === (s.level.motes || []).length ? 300 : 0);
+  const eff = optimal ? Math.max(0, optimal * 20 - Math.max(0, s.steps - optimal) * 15) : 0;
+  const raw = shards * 250 + beacons * 150 + moteBonus + eff + (s.won ? 500 : 0)
+    - s.hits * 200 - Math.floor(elapsed) * 2;
+  return Math.max(0, Math.round(raw * (s.scoreMult || 1)));
+}
+// Dead-end odds at this junction: share of legal moves whose optimal
+// remaining route grows by 3+ steps (a wrong turn with a real price).
+export function deadEndRisk(s, remaining = null) {
+  const base = remaining ?? solve(s.level, s)?.steps ?? null;
+  if (base === null) return { pct: 0, wrongCost: 0, legal: 0 };
+  let legal = 0, bad = 0, wrongCost = 0;
+  for (const action of ['N', 'S', 'E', 'W']) {
+    const r = step(s, action, true);
+    if (!r) continue;
+    legal++;
+    const rem = r.state.won ? 0 : solve(s.level, r.state)?.steps ?? 999;
+    const cost = 1 + rem - base;
+    if (cost >= 3) bad++;
+    if (cost > wrongCost) wrongCost = cost;
+  }
+  return { pct: legal ? Math.round(bad / legal * 100) : 0, wrongCost, legal };
+}
 
 // Optimal route from a live state as board positions (keeper first),
 // replayed through the real rules so teleports (beast catches) show true.
@@ -531,7 +1068,7 @@ export function chalkRoute(s, maxSteps = 8) {
   const points = [[s.x, s.y]];
   let cur = s;
   for (const action of r.actions.slice(0, maxSteps)) {
-    const next = step(cur, action);
+    const next = step(cur, action, true);
     if (!next) break;
     cur = next.state;
     points.push([cur.x, cur.y]);
@@ -545,14 +1082,14 @@ export function chalkRoute(s, maxSteps = 8) {
 export function decisionStats(s, optimal = null) {
   const route = solve(s.level, s);
   const remaining = route ? route.steps : null;
-  const waited = step(s, 'wait');
+  const waited = step(s, 'wait', true);
   const waitRoute = waited && !waited.state.won ? solve(s.level, waited.state) : null;
   const waitCost = remaining !== null && waitRoute ? (1 + waitRoute.steps) - remaining : null;
   const starBudget = optimal
     ? optimal + Math.max(4, Math.round(optimal * 0.25)) - s.steps
     : null;
-  const beast = beastAt(s.level, s.steps);
-  const beastNext = beastAt(s.level, s.steps + 1);
+  const beast = beastAtState(s);
+  const beastNext = beastAt(s.level, s.steps + (s.beastOffset || 0) + 1);
   return {
     remaining,
     nextAction: route && route.actions.length ? route.actions[0] : null,
@@ -573,6 +1110,21 @@ export function decisionStats(s, optimal = null) {
       ? Math.abs(beastNext[0] - s.x) + Math.abs(beastNext[1] - s.y) : null,
     shardsLeft: s.level.shards.length - [...Array(s.level.shards.length)]
       .filter((_, i) => s.shardMask & (1 << i)).length,
+    score: scoreFor(s, optimal),
+    deadEnd: deadEndRisk(s, remaining),
+    charges: { ...(s.charges || {}) },
+    anchored: !!s.anchored, lanternTurns: s.lanternTurns || 0,
+    freezeTurns: s.freezeTurns || 0,
+    keysHeld: keysHeld(s),
+    keysTotal: (s.level.keys || []).length,
+    doorsOpen: [...Array((s.level.doors || []).length)]
+      .filter((_, i) => s.openedMask & (1 << i)).length,
+    doorsTotal: (s.level.doors || []).length,
+    motes: [...Array((s.level.motes || []).length)]
+      .filter((_, i) => s.moteMask & (1 << i)).length,
+    motesTotal: (s.level.motes || []).length,
+    moverPhase: s.moverPhase || 0,
+    trial: !!s.level.trial,
   };
 }
 
@@ -589,8 +1141,8 @@ export function rng(seed) {
   };
 }
 
-function genCandidate(rand) {
-  const w = 13, h = 10;
+export function genCandidate(rand, opts = {}) {
+  const w = opts.w || 13, h = opts.h || 10;
   const g = Array.from({ length: h }, () => Array(w).fill('#')); // rock maze, corridors carved below
   // Carve a winding pier spine from west to east with a biased random walk.
   let x = 0, y = 2 + Math.floor(rand() * (h - 4));
@@ -604,21 +1156,23 @@ function genCandidate(rand) {
     else if (y < h - 2) y++;
     else x++;
     if (g[y][x] === '#') spine.push([x, y]);
-    g[y][x] = '.';
+    if (g[y][x] !== 'S') g[y][x] = '.';
   }
   const exit = [w - 1, y];
   g[exit[1]][exit[0]] = 'E';
   // Side branches for shards and beacons.
   const branches = [];
+  const branchOrigin = new Map();
   for (let i = 0; i < 26; i++) {
-    const [bx, by] = spine[Math.floor(rand() * spine.length)];
+    const origin = Math.floor(rand() * spine.length);
+    const [bx, by] = spine[origin];
     const [dx, dy] = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(rand() * 4)];
     let cx = bx, cy = by;
     const len = 1 + Math.floor(rand() * 3);
     for (let j = 0; j < len; j++) {
       cx += dx; cy += dy;
       if (cx < 0 || cy < 0 || cx >= w || cy >= h) break;
-      if (g[cy][cx] === '#') { g[cy][cx] = '.'; branches.push([cx, cy]); }
+      if (g[cy][cx] === '#') { g[cy][cx] = '.'; branches.push([cx, cy]); branchOrigin.set(cx + ',' + cy, origin); }
     }
   }
   // Turn stretches of the spine into planks / fog planks / gates, keeping
@@ -626,9 +1180,10 @@ function genCandidate(rand) {
   const inner = spine.slice(2, -2);
   for (const [px, py] of inner) {
     const r = rand();
+    const fogP = opts.fog ?? 0.10, gateP = opts.gates ?? 0.06;
     if (r < 0.34) g[py][px] = 'p';
-    else if (r < 0.44) g[py][px] = 'f';
-    else if (r < 0.50) g[py][px] = rand() < 0.5 ? 'g' : 'G';
+    else if (r < 0.34 + fogP) g[py][px] = 'f';
+    else if (r < 0.34 + fogP + gateP) g[py][px] = rand() < 0.5 ? 'g' : 'G';
   }
   // Rocks around the rim for silhouette.
   for (let i = 0; i < w; i++) { if (rand() < 0.8) g[0][i] = '#'; if (rand() < 0.8) g[h - 1][i] = '#'; }
@@ -652,17 +1207,132 @@ function genCandidate(rand) {
   };
   const used = new Set([spine[0].join(','), exit.join(',')]);
   const shards = [];
-  const shardCount = 2 + Math.floor(rand() * 2);
+  const shardCount = opts.shards ?? (2 + Math.floor(rand() * 2));
   for (let i = 0; i < shardCount; i++) {
     const c = pick(branches.length ? branches : pierCells, used) || pick(pierCells, used);
     if (c) shards.push(c);
   }
   const beacons = [];
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < (opts.beacons ?? 2); i++) {
     const c = pick(pierCells, used);
     if (c) beacons.push(c);
   }
+  if (opts.twin) {
+    // Second lighthouse in the far corner, anti-phase like the campaign.
+    if (g[h - 1][w - 1] !== 'E') g[h - 1][w - 1] = 'l';
+    else g[h - 2][w - 1] = 'l';
+  }
+  let beast = null;
+  if (opts.beast) {
+    outer: for (let y = h - 2; y > 0; y--) {
+      for (let x = w - 4; x > 2; x--) {
+        if (g[y][x] === '.' && g[y][x + 1] === '.' && g[y][x + 2] === '.') {
+          beast = { path: [[x, y], [x + 1, y], [x + 2, y]] };
+          break outer;
+        }
+      }
+    }
+  }
+  // --- Long-campaign systems ---------------------------------------------
+  // Placed on real carved corridors: key on a branch before a locked door
+  // on the spine, moon gates across the harbour, currents along the spine,
+  // cracked branch piers, drift-stone tracks and collectible motes.
+  if (beast) beast.path.forEach((c) => used.add(c.join(',')));
+  const spineSet = new Set(spine.map((c) => c.join(',')));
+  const freeFrom = (pool, tiles = ['.']) => {
+    for (let i = 0; i < 80; i++) {
+      const c = pool[Math.floor(rand() * pool.length)];
+      if (c && !used.has(c.join(',')) && tiles.includes(g[c[1]][c[0]])) {
+        used.add(c.join(',')); return c;
+      }
+    }
+    for (const c of pool) {
+      if (!used.has(c.join(',')) && tiles.includes(g[c[1]][c[0]])) {
+        used.add(c.join(',')); return c;
+      }
+    }
+    return null;
+  };
+  if (opts.keyDoor) {
+    const doorStart = Math.floor(spine.length * 0.5);
+    const doorPool = spine.slice(doorStart, -2);
+    const door = freeFrom(doorPool, ['.', 'p', 'f', 'g', 'G']);
+    if (door) {
+      g[door[1]][door[0]] = 'D';
+      const doorIdx = spine.findIndex(([sx, sy]) => sx === door[0] && sy === door[1]);
+      const keyPool = branches.filter((c) => (branchOrigin.get(c.join(',')) ?? 99) < doorIdx - 2);
+      const spineKeyPool = spine.slice(2, Math.max(3, doorIdx - 2));
+      const key = freeFrom(keyPool) || freeFrom(spineKeyPool, ['.', 'p', 'f'])
+        || freeFrom(pierCells.filter(([kx]) => kx < door[0]));
+      if (key) g[key[1]][key[0]] = 'k';
+    }
+  }
+  if (opts.portal) {
+    const hasNeighbour = ([px, py]) => [[1,0],[-1,0],[0,1],[0,-1]]
+      .some(([dx, dy]) => '.pfgGkxoO><^v'.includes(g[py + dy]?.[px + dx] || '#'));
+    const a = freeFrom(pierCells.filter((c) => c[0] < w / 2 && hasNeighbour(c)));
+    const b = freeFrom(pierCells.filter((c) => c[0] >= w / 2 && hasNeighbour(c)));
+    if (a && b) { g[a[1]][a[0]] = 'o'; g[b[1]][b[0]] = 'O'; }
+  }
+  if (opts.currents) {
+    let placed = 0;
+    for (let i = 3; i < spine.length - 3 && placed < opts.currents; i += 3) {
+      const [cx, cy] = spine[i];
+      const [nx2, ny2] = spine[i + 1];
+      const dx = Math.sign(nx2 - cx), dy = Math.sign(ny2 - cy);
+      if ((dx === 0 && dy === 0) || used.has(cx + ',' + cy)) continue;
+      if (g[cy][cx] !== '.') continue;
+      g[cy][cx] = dx === 1 ? '>' : dx === -1 ? '<' : dy === 1 ? 'v' : '^';
+      used.add(cx + ',' + cy); placed++;
+    }
+  }
+  if (opts.cracked) {
+    const objective = new Set([...shards, ...beacons].map((c) => c.join(',')));
+    const crackedPool = [...branches, ...spine].filter(([cx, cy]) =>
+      ![[0,0],[1,0],[-1,0],[0,1],[0,-1]].some(([dx, dy]) => objective.has((cx + dx) + ',' + (cy + dy))));
+    for (let i = 0; i < opts.cracked; i++) {
+      const c = freeFrom(crackedPool.length ? crackedPool : pierCells);
+      if (c) g[c[1]][c[0]] = 'x';
+    }
+  }
+  const movers = [];
+  if (opts.movers) {
+    const pairs = [];
+    for (let my = 1; my < h - 1; my++) for (let mx = 1; mx < w - 2; mx++) {
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        const a = [mx, my], b = [mx + dx, my + dy];
+        if (g[a[1]][a[0]] !== '.' || g[b[1]][b[0]] !== '.') continue;
+        const nearSpine = [a, b].some(([cx, cy]) => spineSet.has(cx + ',' + cy) ||
+          [[1,0],[-1,0],[0,1],[0,-1]].some(([ox, oy]) => spineSet.has((cx + ox) + ',' + (cy + oy))));
+        if (nearSpine) pairs.push([a, b]);
+      }
+    }
+    for (let i = pairs.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
+    }
+    for (const [a, b] of pairs) {
+      if (movers.length >= opts.movers) break;
+      if (used.has(a.join(',')) || used.has(b.join(','))) continue;
+      movers.push({ path: [a, b], offset: movers.length % 2 });
+      used.add(a.join(',')); used.add(b.join(','));
+    }
+  }
+  const motes = [];
+  if (opts.motes) {
+    const pool = [...spine.slice(2, -2), ...branches].filter(([mx, my]) =>
+      g[my][mx] === '.' && [[1,0],[-1,0],[0,1],[0,-1]]
+        .some(([dx, dy]) => '.pfgGkxoO><^v'.includes(g[my + dy]?.[mx + dx] || '#')));
+    for (let i = 0; i < opts.motes; i++) {
+      const c = freeFrom(pool.length ? pool : pierCells);
+      if (c) motes.push(c);
+    }
+  }
   return {
+    ...(beast ? { beast } : {}),
+    ...(motes.length ? { motes } : {}),
+    ...(movers.length ? { movers } : {}),
+    ...(opts.trial ? { trial: true } : {}),
     name: 'Endless Harbour',
     tip: 'A seeded harbour: same seed, same fog. Collect the shards, reach the door.',
     beam0: Math.floor(rand() * 8), range: 15,
@@ -675,7 +1345,12 @@ function genCandidate(rand) {
 export function generateEndless(seed) {
   for (let attempt = 0; attempt < 200; attempt++) {
     const rand = rng((seed * 2654435761 + attempt * 40503) >>> 0);
-    const def = genCandidate(rand);
+    const def = genCandidate(rand, {
+      keyDoor: seed % 3 === 0, portal: seed % 4 === 0,
+      currents: seed % 2 === 0 ? 3 : 0, cracked: seed % 3 === 1 ? 3 : 0,
+      movers: seed % 5 === 0 ? 1 : 0, motes: 5,
+      beast: seed % 4 === 1, twin: seed % 6 === 0,
+    });
     def.name = `Endless #${seed}`;
     const level = parseLevel(def);
     if (!level.start || !level.exit || level.shards.length < 2) continue;

@@ -2,7 +2,7 @@
 // Everything is drawn procedurally: layered water, stone piers, floating
 // planks that rise in the beam, striped lighthouses with volumetric light
 // cones, fog that thins where the beam passes, rain, gulls and mist.
-import { isLit, beastAt } from './logic.js';
+import { isLit, beastAt, CURRENT_DIRS, moverCells, keysHeld } from './logic.js';
 import { keeperPose, clamp } from './anim.js';
 
 const TW = 72, TH = 30; // base tile diamond (flatter iso = bigger board)
@@ -44,13 +44,13 @@ export function createRenderer(canvas) {
     // span ~82-87% of a 1280px frame instead of ~70%, with the tower
     // finial, exit label, minimap and tip bar all still in frame.
     const isoW = (level.w + level.h) * (TW / 2);
-    const headroom = 116; // lighthouse tower + roof above tile (0,0)
+    const headroom = 128; // lighthouse tower + roof + finial above tile (0,0)
     const isoH = (level.w + level.h - 2) * (TH / 2) + headroom + 18;
     const narrow = W < 640; // HUD wraps to two rows on phones
-    const topReserve = narrow ? 104 : 40;
-    const bottomReserve = narrow ? 44 : -14; // crop empty water, board fills frame
+    const topReserve = narrow ? 112 : 16; // board up: sky is not the subject
+    const bottomReserve = narrow ? 338 : -14; // phones: tools + Route Math own the bottom band
     const availH = Math.max(200, H - topReserve - bottomReserve);
-    const zoom = view?.focus?.zoom || (narrow ? 1.02 : 1.055);
+    const zoom = view?.focus?.zoom || (narrow ? 0.99 : 1.055);
     const scale = Math.min((W * 1.02) / isoW, availH / isoH) * zoom;
     transform.scale = scale;
     // Centre the diamond: grid centre projects to ((w-h)/2*TW/2, (w+h)/2*TH/2).
@@ -137,7 +137,7 @@ export function createRenderer(canvas) {
     ctx.fillStyle = 'rgba(7,24,36,0.85)';
     for (let i = 0; i < 26; i++) {
       const bx = (W / 26) * i + hash(i, 51) * 18, bw = 26 + hash(i, 52) * 40;
-      const bh = 34 + hash(i, 53) * 74, by = H * 0.40;
+      const bh = 30 + hash(i, 53) * 62, by = H * 0.345; // skyline sits low; board owns the frame
       ctx.fillRect(bx, by - bh, bw, bh);
       ctx.beginPath(); ctx.moveTo(bx - 3, by - bh); ctx.lineTo(bx + bw / 2, by - bh - 13); ctx.lineTo(bx + bw + 3, by - bh); ctx.closePath(); ctx.fill();
       for (let wy = 0; wy < 4; wy++) for (let wx = 0; wx < 3; wx++) {
@@ -191,6 +191,28 @@ export function createRenderer(canvas) {
       ctx.beginPath(); ctx.moveTo(px + wob, py); ctx.lineTo(px + wob + len * 0.22, py + len * 0.30); ctx.stroke();
     }
     ctx.restore();
+    // Broken reflection columns under the lamp and the open exit door:
+    // vertical shimmer that ties the light sources to the water.
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+    const columns = [[view.level.light, '255,217,138', 0.16]];
+    if (view.state.shardMask === (1 << view.level.shards.length) - 1)
+      columns.push([view.level.exit, '90,255,190', 0.20]);
+    if (view.level.light2) columns.push([view.level.light2, '159,232,216', 0.10]);
+    for (const [[gx, gy], rgb, alpha] of columns) {
+      const [px, py] = proj(gx, gy, -14);
+      for (let i = 0; i < 16; i++) {
+        const f = i / 16;
+        const wob = reduce ? 0 : Math.sin(t * 1.9 + i * 1.7 + gx) * (2 + f * 7) * s;
+        const len = (7 + hash(i, gx * 3 + gy) * 15) * s * (0.5 + f);
+        ctx.strokeStyle = `rgba(${rgb},${(alpha * (1 - f * 0.8)).toFixed(3)})`;
+        ctx.lineWidth = (1.6 + f * 2.2) * s;
+        const yy = py + 8 * s + f * 118 * s;
+        if (yy > H + 10) break;
+        ctx.beginPath(); ctx.moveTo(px + wob - len / 2, yy);
+        ctx.quadraticCurveTo(px + wob, yy + 2 * s, px + wob + len / 2, yy); ctx.stroke();
+      }
+    }
+    ctx.restore();
     // Wave dashes scattered over the harbour plane, denser near the board.
     ctx.lineWidth = Math.max(1, 1.4 * s);
     for (let i = 0; i < 130; i++) {
@@ -212,7 +234,9 @@ export function createRenderer(canvas) {
     const { level, state, raise, gateOpen } = view;
     const s = transform.scale;
     const c = level.tiles[y][x];
-    const lit = isLit(level, x, y, state.a);
+    const lanternLit = state.lanternTurns > 0 &&
+      Math.abs(x - state.x) + Math.abs(y - state.y) <= 2;
+    const lit = isLit(level, x, y, state.a) || lanternLit;
     const fogA = lit ? 0.04 : 0.34;
     const key = x + ',' + y;
     if (c === '~') {
@@ -251,21 +275,21 @@ export function createRenderer(canvas) {
       let touchesPath = false, touchesWater = false;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const n = level.tiles[y + dy]?.[x + dx];
-        if (n && '.pfgGLl'.includes(n)) touchesPath = true;
+        if (n && '.pfgGLlkoODx><^v'.includes(n)) touchesPath = true;
         if (n === '~') touchesWater = true;
       }
       if (touchesPath) {
         const hgt = 30 + hash(x, y, 9) * 7;
         // Environment tint: twin-beam harbours run cooler teal, beast
-        // harbours warmer slate — the 12 mazes are not one grey re-skin.
+        // harbours warmer slate — the 124 mazes are not one grey re-skin.
         // Four harbour families with genuinely different hues: twin-beam
         // teal, beast warm slate, fog moss-green, plain harbour blue —
         // plus a name-hash pick so neighbours never share a palette.
         const families = [
-          ['#1f5f6e', '#1a5262', '#276b7a'], // twin-beam teal
-          ['#6e6172', '#625668', '#7a6d7e'], // beast plum slate
-          ['#3d5c4a', '#34503f', '#466854'], // fog moss
-          ['#2f5a7a', '#28506c', '#386886'], // harbour blue
+          ['#315f68', '#2a535c', '#386a73'], // twin-beam slate teal, desaturated
+          ['#5d5a63', '#524f58', '#67636d'], // beast grey slate, no pink
+          ['#46584e', '#3d4e44', '#506257'], // fog moss grey
+          ['#38566b', '#304b5e', '#405f74'], // harbour blue grey
         ];
         const fam = level.light2 ? 0 : level.beast ? 1
           : /Fog|Channel/.test(level.name) ? 2
@@ -273,7 +297,7 @@ export function createRenderer(canvas) {
         const env = families[fam];
         const tone = env[Math.floor(hash(x, y, 5) * 3) % 3];
         const base = lit ? tone : shade(tone, 0.94);
-        const [cx, cy] = block(x, y, hgt, hgt + 12, shade(base, 1.80), shade(base, 0.78), shade(base, 1.0), 1.5);
+        const [cx, cy] = block(x, y, hgt, hgt + 12, shade(base, 1.52), shade(base, 0.78), shade(base, 1.0), 1.5);
         // Stone courses + staggered joints on both side faces.
         ctx.strokeStyle = 'rgba(10,20,28,0.62)';
         ctx.lineWidth = 1.1 * s;
@@ -293,6 +317,12 @@ export function createRenderer(canvas) {
           ctx.lineTo(jx, jy + (hgt + 12) * 0.67 * s);
           ctx.stroke();
         }
+        // Cap bevel: inset sheen diamond + front lip shadow, so the top
+        // reads as a cut slab with thickness, not a flat clay diamond.
+        ctx.fillStyle = lit ? 'rgba(255,244,214,0.10)' : 'rgba(210,232,246,0.06)';
+        diamond(cx, cy - 1.5 * s, s, 7); ctx.fill();
+        ctx.strokeStyle = 'rgba(8,18,26,0.42)'; ctx.lineWidth = 1.6 * s;
+        ctx.beginPath(); ctx.moveTo(cx - hw, cy); ctx.lineTo(cx, cy + hh); ctx.lineTo(cx + hw, cy); ctx.stroke();
         // Cap slab seams: cross joints so tops read as cut stone, not clay.
         ctx.strokeStyle = 'rgba(8,18,26,0.5)'; ctx.lineWidth = 1.2 * s;
         ctx.beginPath();
@@ -300,11 +330,11 @@ export function createRenderer(canvas) {
         ctx.moveTo(cx + hw * 0.55, cy - hh * 0.45); ctx.lineTo(cx - hw * 0.55, cy + hh * 0.45);
         ctx.stroke();
         // Cap stones: a lighter rim diamond + moss in the joints.
-        ctx.strokeStyle = lit ? 'rgba(255,240,205,0.52)' : 'rgba(200,228,245,0.38)';
+        ctx.strokeStyle = lit ? 'rgba(255,240,205,0.34)' : 'rgba(200,228,245,0.26)';
         ctx.lineWidth = 2.1 * s;
         diamond(cx, cy, s, 2.5); ctx.stroke();
         // Bright top-left arris + a weather crack down one face.
-        ctx.strokeStyle = 'rgba(235,246,252,0.75)'; ctx.lineWidth = 1.6 * s;
+        ctx.strokeStyle = 'rgba(235,246,252,0.48)'; ctx.lineWidth = 1.4 * s;
         ctx.beginPath(); ctx.moveTo(cx - hw, cy); ctx.lineTo(cx, cy - hh); ctx.stroke();
         if (hash(x, y, 66) > 0.45) {
           ctx.strokeStyle = 'rgba(10,20,28,0.55)'; ctx.lineWidth = 1.2 * s;
@@ -344,9 +374,9 @@ export function createRenderer(canvas) {
           const wy = cy + (hgt * 0.38) * s;
           ctx.save(); ctx.globalCompositeOperation = 'lighter';
           const wg = ctx.createRadialGradient(wx, wy, 1, wx, wy, 15 * s);
-          wg.addColorStop(0, 'rgba(255,190,90,0.55)'); wg.addColorStop(1, 'rgba(255,190,90,0)');
+          wg.addColorStop(0, 'rgba(255,190,90,0.34)'); wg.addColorStop(1, 'rgba(255,190,90,0)');
           ctx.fillStyle = wg; ctx.fillRect(wx - 15 * s, wy - 15 * s, 30 * s, 30 * s); ctx.restore();
-          ctx.fillStyle = '#ffca6a'; ctx.fillRect(wx - 2.2 * s, wy - 4.5 * s, 4.4 * s, 9 * s);
+          ctx.fillStyle = '#d9b878'; ctx.fillRect(wx - 2.2 * s, wy - 4.5 * s, 4.4 * s, 9 * s);
           ctx.strokeStyle = 'rgba(20,32,40,0.8)'; ctx.lineWidth = 1 * s;
           ctx.strokeRect(wx - 2.2 * s, wy - 4.5 * s, 4.4 * s, 9 * s);
         }
@@ -357,12 +387,12 @@ export function createRenderer(canvas) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
           const g = ctx.createRadialGradient(cx, cy - 20 * s, 1, cx, cy - 20 * s, 20 * s);
-          g.addColorStop(0, 'rgba(255,205,110,0.75)');
+          g.addColorStop(0, 'rgba(255,205,110,0.48)');
           g.addColorStop(1, 'rgba(255,205,110,0)');
           ctx.fillStyle = g;
           ctx.fillRect(cx - 20 * s, cy - 40 * s, 40 * s, 40 * s);
           ctx.restore();
-          ctx.fillStyle = '#ffe2a0';
+          ctx.fillStyle = '#e8d5a8';
           ctx.fillRect(cx - 3 * s, cy - 23 * s, 6 * s, 6.5 * s);
           ctx.strokeStyle = '#2e3c44';
           ctx.lineWidth = 1.3 * s;
@@ -407,7 +437,7 @@ export function createRenderer(canvas) {
       }
       return;
     }
-    if (c === '.') {
+    if (c === '.' || c === 'k' || c === 'o' || c === 'O' || c === 'D' || c === 'x' || CURRENT_DIRS[c]) {
       const warm = lit ? 1.18 : 0.82;
       const top = shade((x + y) % 2 ? '#b3a58d' : '#9c8d74', warm * (0.95 + hash(x, y, 4) * 0.10)); // warm stone floors
       const [cx, cy] = block(x, y, 10, 24, top, shade('#3c4a52', warm), shade('#4c5c64', warm), 1);
@@ -424,7 +454,8 @@ export function createRenderer(canvas) {
         ctx.fillStyle = 'rgba(255,217,138,0.13)';
         diamond(cx, cy, s, 1); ctx.fill();
       }
-      drawPierDecor(x, y, cx, cy, lit, t);
+      if (c === '.') drawPierDecor(x, y, cx, cy, lit, t);
+      else drawMechanicTile(x, y, c, cx, cy, lit, t);
     } else if (c === 'p' || c === 'f') {
       const r = raise.get(key) ?? (lit ? 1 : 0);
       if (c === 'f' && r < 0.04) {
@@ -516,10 +547,164 @@ export function createRenderer(canvas) {
     }
     // Fog veil over unlit tiles (thins in the beam).
     if (fogA > 0.05 && c !== '~') {
-      const [cx, cy] = proj(x, y, c === '.' ? 11 : 8);
+      const [cx, cy] = proj(x, y, c === 'p' || c === 'f' || c === 'g' || c === 'G' ? 8 : 11);
       ctx.fillStyle = `rgba(168,190,208,${fogA * 0.55})`;
       diamond(cx, cy, s, 0); ctx.fill();
     }
+  }
+
+
+  // Long-campaign systems, drawn as physical harbour objects with muted
+  // materials: brass key, iron locked door, moon-gate rings, current
+  // chevrons and cracked stone. EXIT green stays the saturated focal.
+  function drawMechanicTile(x, y, c, cx, cy, lit, t) {
+    const { level, state } = view;
+    const s = transform.scale;
+    const bob = view.reduce ? 0 : Math.sin(t * 2.1 + x * 1.4 + y) * 2.2 * s;
+    if (c === 'k') {
+      const i = level.keys.findIndex(([kx, ky]) => kx === x && ky === y);
+      const taken = i >= 0 && (state.keyMask & (1 << i));
+      ctx.save(); ctx.globalAlpha = taken ? 0.22 : 1;
+      ctx.strokeStyle = '#c9a45c'; ctx.fillStyle = '#c9a45c'; ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.arc(cx - 7 * s, cy - 18 * s + bob, 6 * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx - 2 * s, cy - 14 * s + bob);
+      ctx.lineTo(cx + 13 * s, cy - 2 * s + bob); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(cx + 8 * s, cy - 6 * s + bob); ctx.lineTo(cx + 8 * s, cy + 1 * s + bob);
+      ctx.moveTo(cx + 13 * s, cy - 2 * s + bob); ctx.lineTo(cx + 13 * s, cy + 5 * s + bob); ctx.stroke();
+      ctx.restore();
+    } else if (c === 'D') {
+      const i = level.doorIndex.get(x + ',' + y) ?? -1;
+      const open = i >= 0 && (state.openedMask & (1 << i));
+      const sink = open ? 24 * s : 0;
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = '#3d4a52';
+        ctx.fillRect(cx + side * 20 * s - 4 * s, cy - 42 * s, 8 * s, 44 * s);
+        ctx.fillStyle = '#8a94a0';
+        ctx.beginPath(); ctx.arc(cx + side * 20 * s, cy - 45 * s, 5 * s, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = '#4a3a28'; ctx.fillRect(cx - 24 * s, cy - 48 * s, 48 * s, 7 * s);
+      ctx.save(); ctx.beginPath(); ctx.rect(cx - 20 * s, cy - 44 * s, 40 * s, 46 * s); ctx.clip();
+      const grad = ctx.createLinearGradient(cx - 18 * s, cy, cx + 18 * s, cy);
+      grad.addColorStop(0, '#4c4238'); grad.addColorStop(0.5, '#6b5b48'); grad.addColorStop(1, '#453a30');
+      ctx.fillStyle = grad; ctx.fillRect(cx - 18 * s, cy - 42 * s + sink, 36 * s, 44 * s);
+      ctx.strokeStyle = 'rgba(20,16,12,0.65)'; ctx.lineWidth = 1.6 * s;
+      for (const fx of [-9, 0, 9]) {
+        ctx.beginPath(); ctx.moveTo(cx + fx * s, cy - 42 * s + sink);
+        ctx.lineTo(cx + fx * s, cy + 2 * s + sink); ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(30,36,42,0.9)';
+      ctx.fillRect(cx - 18 * s, cy - 30 * s + sink, 36 * s, 4 * s);
+      ctx.fillRect(cx - 18 * s, cy - 12 * s + sink, 36 * s, 4 * s);
+      ctx.restore();
+      if (!open) {
+        ctx.fillStyle = '#c9a45c';
+        ctx.beginPath(); ctx.arc(cx, cy - 20 * s, 5 * s, 0, Math.PI * 2); ctx.fill();
+        ctx.fillRect(cx - 1.8 * s, cy - 20 * s, 3.6 * s, 8 * s);
+        ctx.fillStyle = 'rgba(235,242,248,0.62)';
+        ctx.font = `800 ${9 * s}px system-ui, sans-serif`; ctx.textAlign = 'center';
+        ctx.fillText(keysHeld(state) > 0 ? 'KEY READY' : 'LOCKED', cx, cy + 15 * s);
+      }
+    } else if (c === 'o' || c === 'O') {
+      const spin = view.reduce ? 0.4 : t * 0.9 + (c === 'o' ? 0 : Math.PI);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(cx, cy - 18 * s, 1, cx, cy - 18 * s, 30 * s);
+      glow.addColorStop(0, 'rgba(190,205,235,0.34)'); glow.addColorStop(1, 'rgba(190,205,235,0)');
+      ctx.fillStyle = glow; ctx.fillRect(cx - 30 * s, cy - 48 * s, 60 * s, 60 * s); ctx.restore();
+      ctx.strokeStyle = 'rgba(205,218,240,0.88)'; ctx.lineWidth = 3.2 * s;
+      ctx.beginPath(); ctx.ellipse(cx, cy - 20 * s, 15 * s, 21 * s, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(150,170,205,0.65)'; ctx.lineWidth = 2 * s;
+      for (let i = 0; i < 3; i++) {
+        const a = spin + i * Math.PI * 2 / 3;
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * 15 * s, cy - 20 * s + Math.sin(a) * 21 * s, 2.6 * s, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#dfe8f5'; ctx.font = `900 ${13 * s}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.fillText('☾', cx, cy - 15 * s);
+    } else if (CURRENT_DIRS[c]) {
+      const [dx, dy] = CURRENT_DIRS[c];
+      const vx = (dx - dy) * 0.72, vy = (dx + dy) * 0.36;
+      const flow = view.reduce ? 0 : (t * 0.55 + hash(x, y, 12)) % 1;
+      ctx.strokeStyle = lit ? 'rgba(190,225,245,0.82)' : 'rgba(150,195,225,0.58)';
+      ctx.lineWidth = 2.6 * s; ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        const f = ((flow + i / 3) % 1) - 0.5;
+        const px = cx + vx * f * 44 * s, py = cy + vy * f * 44 * s;
+        const pxn = -vy, pyn = vx;
+        ctx.beginPath();
+        ctx.moveTo(px - vx * 7 * s - pxn * 6 * s, py - vy * 7 * s - pyn * 6 * s);
+        ctx.lineTo(px + vx * 7 * s, py + vy * 7 * s);
+        ctx.lineTo(px - vx * 7 * s + pxn * 6 * s, py - vy * 7 * s + pyn * 6 * s);
+        ctx.stroke();
+      }
+    } else if (c === 'x') {
+      const i = level.crackedIndex.get(x + ',' + y) ?? -1;
+      const broken = i >= 0 && (state.crackedMask & (1 << i));
+      if (broken) {
+        ctx.fillStyle = 'rgba(10,38,56,0.92)'; diamond(cx, cy, s, 3); ctx.fill();
+        ctx.strokeStyle = 'rgba(190,225,242,0.42)'; ctx.lineWidth = 1.6 * s;
+        ctx.beginPath(); ctx.ellipse(cx, cy + 2 * s, 20 * s, 8 * s, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#6d6252';
+        for (const [ox, oy] of [[-14, 2], [10, -3], [16, 5]]) {
+          ctx.beginPath(); ctx.ellipse(cx + ox * s, cy + oy * s, 6 * s, 3 * s, 0.4, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        ctx.strokeStyle = 'rgba(28,24,20,0.82)'; ctx.lineWidth = 1.8 * s;
+        const cracks = [[-20,0,-6,-3,4,1,20,-2],[-4,-8,0,-2,-3,5,2,9],[8,-7,5,-1,11,4]];
+        for (const pts of cracks) {
+          ctx.beginPath(); ctx.moveTo(cx + pts[0] * s, cy + pts[1] * s);
+          for (let j = 2; j < pts.length; j += 2) ctx.lineTo(cx + pts[j] * s, cy + pts[j + 1] * s);
+          ctx.stroke();
+        }
+      }
+    }
+    void lit;
+  }
+
+  function drawMotes(t) {
+    const { level, state } = view;
+    const s = transform.scale;
+    (level.motes || []).forEach(([x, y], i) => {
+      if (state.moteMask & (1 << i)) return;
+      const bob = view.reduce ? 0 : Math.sin(t * 2.6 + i * 1.7) * 3 * s;
+      const [cx, cy] = proj(x, y, 24);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const glow = ctx.createRadialGradient(cx, cy + bob, 1, cx, cy + bob, 17 * s);
+      glow.addColorStop(0, 'rgba(255,226,160,0.72)'); glow.addColorStop(1, 'rgba(255,226,160,0)');
+      ctx.fillStyle = glow; ctx.fillRect(cx - 17 * s, cy - 17 * s + bob, 34 * s, 34 * s); ctx.restore();
+      ctx.fillStyle = '#ffe9b0';
+      ctx.beginPath(); ctx.arc(cx, cy + bob, 3.4 * s, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,233,176,0.55)'; ctx.lineWidth = 1.4 * s;
+      ctx.beginPath(); ctx.ellipse(cx, cy + 13 * s, 11 * s, 4.5 * s, 0, 0, Math.PI * 2); ctx.stroke();
+    });
+  }
+
+  function drawMovers(t) {
+    const { level, state } = view;
+    if (!(level.movers || []).length || state.won) return;
+    const s = transform.scale;
+    level.movers.forEach((mover, i) => {
+      // Track rails on both cells.
+      for (const [tx, ty] of mover.path) {
+        const [cx, cy] = proj(tx, ty, 11);
+        ctx.strokeStyle = 'rgba(52,64,72,0.85)'; ctx.lineWidth = 2.4 * s;
+        ctx.beginPath(); ctx.moveTo(cx - 18 * s, cy + 5 * s); ctx.lineTo(cx + 18 * s, cy + 5 * s); ctx.stroke();
+        ctx.fillStyle = '#5d4a34';
+        for (const ox of [-14, -5, 5, 14]) ctx.fillRect(cx + ox * s - 2 * s, cy + 2 * s, 4 * s, 6 * s);
+      }
+      const pos = view.moverPos?.[i] || moverCells(level, state.moverPhase || 0)[i];
+      const grind = view.reduce ? 0 : Math.sin(t * 7 + i * 2) * 0.5 * s;
+      const [cx, cy] = block(pos[0], pos[1], 30, 34, '#77828c', '#46525c', '#59666f', 7);
+      ctx.strokeStyle = 'rgba(18,28,36,0.62)'; ctx.lineWidth = 1.4 * s;
+      ctx.beginPath(); ctx.moveTo(cx - 20 * s, cy + 12 * s + grind); ctx.lineTo(cx + 20 * s, cy + 12 * s + grind); ctx.stroke();
+      ctx.fillStyle = 'rgba(52,64,72,0.95)';
+      ctx.fillRect(cx - 21 * s, cy + 20 * s, 42 * s, 5 * s);
+      ctx.fillStyle = '#c9a45c';
+      for (const ox of [-15, 0, 15]) { ctx.beginPath(); ctx.arc(cx + ox * s, cy + 22.5 * s, 2 * s, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = 'rgba(235,242,248,0.55)';
+      ctx.font = `800 ${8.5 * s}px system-ui, sans-serif`; ctx.textAlign = 'center';
+      ctx.fillText(state.freezeTurns > 0 ? 'FROZEN' : 'DRIFT', cx, cy - 8 * s);
+    });
   }
 
   function drawPierDecor(x, y, cx, cy, lit, t) {
@@ -627,7 +812,7 @@ export function createRenderer(canvas) {
       const w0 = lerp(baseW, topW, f0), w1 = lerp(baseW, topW, f1);
       ctx.fillStyle = i % 2 === 0
         ? (main ? '#e8e2d4' : '#dfe9e4')
-        : (main ? '#b8452f' : '#2f7d74');
+        : (main ? '#9a4a3c' : '#3d6e66');
       ctx.beginPath();
       ctx.moveTo(cx - w0 / 2, y0); ctx.lineTo(cx + w0 / 2, y0);
       ctx.lineTo(cx + w1 / 2, y1); ctx.lineTo(cx - w1 / 2, y1);
@@ -672,7 +857,7 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.moveTo(cx, lampY - 15 * s); ctx.lineTo(cx, lampY);
     ctx.stroke();
-    ctx.fillStyle = main ? '#8c3524' : '#25665e';
+    ctx.fillStyle = main ? '#7d4034' : '#335c55';
     ctx.beginPath();
     ctx.moveTo(cx - topW * 0.55, lampY - 15 * s);
     ctx.lineTo(cx + topW * 0.55, lampY - 15 * s);
@@ -693,13 +878,13 @@ export function createRenderer(canvas) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const pulse = view.reduce ? 0.62 : 0.55 + 0.16 * Math.sin(t * 2.6);
-      const grad = ctx.createLinearGradient(cx, cy - 150 * s, cx, cy);
+      const grad = ctx.createLinearGradient(cx, cy - 120 * s, cx, cy);
       grad.addColorStop(0, 'rgba(60,255,170,0)');
-      grad.addColorStop(1, `rgba(60,255,170,${pulse + 0.30})`);
+      grad.addColorStop(1, `rgba(60,255,170,${pulse + 0.38})`);
       ctx.fillStyle = grad;
-      ctx.fillRect(cx - 48 * s, cy - 270 * s, 96 * s, 270 * s);
+      ctx.fillRect(cx - 31 * s, cy - 205 * s, 62 * s, 205 * s);
       ctx.fillStyle = `rgba(190,255,225,${pulse * 0.55})`;
-      ctx.fillRect(cx - 17 * s, cy - 270 * s, 34 * s, 270 * s);
+      ctx.fillRect(cx - 11 * s, cy - 205 * s, 22 * s, 205 * s);
       ctx.restore();
     }
     if (unlocked && !view.reduce) {
@@ -934,7 +1119,7 @@ export function createRenderer(canvas) {
     drawLeg(1, pose.legSwing, pose.legLiftA, '#2a3944'); // near leg
 
     // Scarf tail streaming behind, lagging the stride.
-    ctx.strokeStyle = '#9c4038';
+    ctx.strokeStyle = '#7d4a44';
     ctx.lineWidth = 3.6 * s;
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -944,11 +1129,21 @@ export function createRenderer(canvas) {
       -faceSign * (12.5 + pose.amp * 3.5) * s, (-27.5 + pose.scarfLag * 3.6) * s,
     );
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,220,180,0.55)'; ctx.lineWidth = 1.1 * s;
+    ctx.beginPath();
+    ctx.moveTo(-faceSign * 7.5 * s, (-30.5 + pose.scarfLag * 1.8) * s);
+    ctx.lineTo(-faceSign * 8.6 * s, (-27.8 + pose.scarfLag * 2.4 + (pose.scarfFlutter || 0)) * s);
+    ctx.stroke();
 
     // Oilskin coat: shoulders steady, hem swinging with a lag.
     const hemSway = pose.coatLag * 2.3 * s;
     const hemY = (-15.2 + Math.abs(pose.coatLag) * 0.7) * s; // short enough to show the stride
-    ctx.fillStyle = '#a87c46';
+    ctx.save();
+    ctx.rotate(pose.shoulderTwist || 0);
+    const coatGrad = ctx.createLinearGradient(-9 * s, -36 * s, 9 * s, -14 * s);
+    coatGrad.addColorStop(0, '#c08d4e'); coatGrad.addColorStop(0.55, '#a87c46');
+    coatGrad.addColorStop(1, '#7d5a30');
+    ctx.fillStyle = coatGrad;
     ctx.beginPath();
     ctx.moveTo(-6.2 * s, -31 * s);
     ctx.lineTo(6.2 * s, -31 * s);
@@ -961,13 +1156,33 @@ export function createRenderer(canvas) {
     ctx.fillRect(-7.6 * s, -20 * s, 15.2 * s, 3.4 * s);
     ctx.fillStyle = '#5d4630';
     ctx.fillRect(faceSign * 1.2 * s, -19.6 * s, 3 * s, 2.6 * s); // belt buckle
+    if (keysHeld(view.state) > 0) {
+      // Brass key swinging at the belt: carried keys are visible state.
+      const kx = -faceSign * 7.5 * s, ky = -17.5 * s;
+      ctx.strokeStyle = '#c9a45c'; ctx.lineWidth = 1.5 * s;
+      ctx.beginPath(); ctx.arc(kx, ky, 2.6 * s, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(kx + 1.8 * s, ky + 1.8 * s);
+      ctx.lineTo(kx + 5.5 * s, ky + 5.5 * s); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(kx + 4 * s, ky + 4 * s); ctx.lineTo(kx + 4 * s, ky + 6.5 * s); ctx.stroke();
+    }
     ctx.fillStyle = '#8a6538';
     ctx.beginPath();
     ctx.moveTo(-6.2 * s, -31 * s); ctx.lineTo(6.2 * s, -31 * s);
     ctx.lineTo(3.4 * s, -36 * s); ctx.lineTo(-3.4 * s, -36 * s);
     ctx.closePath(); ctx.fill();
+    // Brass buttons, stitched pocket, wet hem sheen.
+    ctx.fillStyle = '#e8c87a';
+    for (const by of [-28.5, -25.5, -22.5]) {
+      ctx.beginPath(); ctx.arc(faceSign * 0.8 * s, by * s, 0.85 * s, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(70,45,18,0.75)'; ctx.lineWidth = 1 * s;
+    ctx.strokeRect(-faceSign * 6.4 * s - 2.2 * s, -18.6 * s, 4.4 * s, 3.2 * s);
+    ctx.strokeStyle = 'rgba(255,240,205,0.5)';
+    ctx.beginPath(); ctx.moveTo(-8 * s + hemSway, hemY - 0.6 * s);
+    ctx.quadraticCurveTo(0, hemY + 1.4 * s, 8 * s + hemSway, hemY - 0.6 * s); ctx.stroke();
+    ctx.restore();
     // Scarf wrap at the throat.
-    ctx.fillStyle = '#b04a40';
+    ctx.fillStyle = '#8a5049';
     ctx.beginPath();
     ctx.ellipse(0, -34.8 * s, 5.2 * s, 2.4 * s, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1002,7 +1217,7 @@ export function createRenderer(canvas) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const glow = ctx.createRadialGradient(lx, ly, 1, lx, ly, 30 * s);
-    glow.addColorStop(0, 'rgba(255,220,150,0.62)');
+    glow.addColorStop(0, 'rgba(255,220,150,0.40)'); // EXIT green stays the sole saturated focal
     glow.addColorStop(1, 'rgba(255,190,80,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(lx - 30 * s, ly - 30 * s, 60 * s, 60 * s);
@@ -1012,6 +1227,13 @@ export function createRenderer(canvas) {
     ctx.rotate(swingAngle * 0.75);
     ctx.fillStyle = '#ffe2a0';
     ctx.fillRect(-3.4 * s, -4.4 * s, 6.8 * s, 8.8 * s);
+    const flame = view.reduce ? 1 : 0.85 + 0.3 * Math.sin(t * 11 + Math.sin(t * 5.3) * 2);
+    ctx.fillStyle = '#fff6d8';
+    ctx.beginPath();
+    ctx.ellipse(Math.sin(t * 7) * 0.5 * s, 0.6 * s, 1.5 * s, 2.6 * s * flame, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,150,60,0.85)';
+    ctx.beginPath(); ctx.ellipse(0, 2.2 * s, 1.9 * s, 1.3 * s, 0, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = '#2e3c44';
     ctx.lineWidth = 1.6 * s;
     ctx.strokeRect(-4.2 * s, -5.4 * s, 8.4 * s, 10.8 * s);
@@ -1019,7 +1241,7 @@ export function createRenderer(canvas) {
     ctx.restore();
 
     // Head, beard and sou'wester, all trailing the stride a beat behind.
-    const headY = (-40 + pose.breath * 0.5) * s;
+    const headY = (-40 + pose.breath * 0.5 + (pose.headLag || 0) * 0.55) * s;
     ctx.fillStyle = '#e8b98d';
     ctx.beginPath(); ctx.arc(0, headY, 6.4 * s, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#d8d3c8';
@@ -1033,6 +1255,14 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.ellipse(face * 2.6 * s, headY - 1 * s, 1.1 * s, 1.1 * s * blink, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(34,49,59,0.8)'; ctx.lineWidth = 1.1 * s; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(face * 1.4 * s, headY - 3 * s); ctx.lineTo(face * 3.6 * s, headY - 3.4 * s);
+    ctx.stroke(); // weathered brow
+    ctx.fillStyle = 'rgba(220,140,110,0.45)';
+    ctx.beginPath(); ctx.arc(face * 4.4 * s, headY + 1.6 * s, 1.7 * s, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#d99a76';
+    ctx.beginPath(); ctx.arc(face * 6 * s, headY + 0.6 * s, 1.3 * s, 0, Math.PI * 2); ctx.fill();
     ctx.save();
     ctx.translate(0, headY - 5.4 * s);
     ctx.rotate(pose.hatTilt);
@@ -1043,13 +1273,15 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.arc(0, 0, 6 * s, Math.PI, 0);
     ctx.fill();
+    ctx.fillStyle = '#8a5049';
+    ctx.fillRect(-6 * s, -1.6 * s, 12 * s, 1.7 * s); // hat band
     ctx.restore();
     ctx.restore();
   }
   function drawBeast(t) {
     const { beastPos, beastMotion } = view;
     if (!beastPos) return;
-    const s = transform.scale * 1.5; // red guard, 50% larger
+    const s = transform.scale * 1.74; // deep-red guard, unmistakable at thumbnail size
     const [cx, groundY] = proj(beastPos[0], beastPos[1], 10);
     // The beast rides the same spring as the keeper: it surges, glides
     // and settles, stretching along its travel and trailing smoke behind.
@@ -1090,7 +1322,7 @@ export function createRenderer(canvas) {
         cx + trailX * 2.6 - 12 * s, ry + 5 * s);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(235,242,248,0.92)'; ctx.lineWidth = 2.2 * s;
+    ctx.strokeStyle = 'rgba(210,224,236,0.62)'; ctx.lineWidth = 2.0 * s;
     for (const side of [-1, 1]) for (let i = 0; i < 3; i++) {
       const clawX = cx + side * (7 + i * 3.4) * s;
       const clawY = groundY - hover - 3 * s;
@@ -1101,7 +1333,7 @@ export function createRenderer(canvas) {
     ctx.strokeStyle = 'rgba(190,130,110,0.20)'; ctx.lineWidth = 2 * s;
     ctx.beginPath(); ctx.ellipse(cx, groundY - hover - 16 * s, 17 * s, 15 * s, 0, Math.PI * 1.08, Math.PI * 1.92); ctx.stroke();
     // Horns + glowing eyes + teeth.
-    ctx.strokeStyle = 'rgba(190,215,235,0.85)';
+    ctx.strokeStyle = 'rgba(175,198,218,0.60)';
     ctx.lineWidth = 2.6 * s;
     ctx.lineCap = 'round';
     for (const side of [-1, 1]) {
@@ -1111,7 +1343,7 @@ export function createRenderer(canvas) {
       ctx.stroke();
     }
     const blink = (!view.reduce && (t % 3.7) > 3.55) ? 0.15 : 1;
-    ctx.fillStyle = '#b98a7a';
+    ctx.fillStyle = '#e0785a';
     const lookX = clamp(screenVx * 2.4, -2.4, 2.4) * s;
     const lookY = clamp(screenVy * 2.4, -1.4, 1.4) * s;
     for (const side of [-1, 1]) {
@@ -1119,7 +1351,46 @@ export function createRenderer(canvas) {
       ctx.ellipse(cx + side * 5.4 * s + lookX, groundY - hover - 19 * s + lookY, 2.5 * s, 2.5 * s * blink, 0, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(240,248,255,0.9)';
+    // Solid core so the silhouette reads, jaw dropping as it surges.
+    const core = ctx.createRadialGradient(cx, groundY - hover - 16 * s, 2, cx, groundY - hover - 16 * s, 17 * s);
+    core.addColorStop(0, 'rgba(52,22,26,0.98)'); core.addColorStop(0.78, 'rgba(42,18,24,0.96)'); core.addColorStop(1, 'rgba(42,18,24,0)');
+    ctx.fillStyle = core;
+    ctx.beginPath(); ctx.ellipse(cx, groundY - hover - 16 * s, 17 * s, 15 * s, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(235,220,205,0.55)'; ctx.lineWidth = 1.6 * s;
+    ctx.beginPath(); ctx.ellipse(cx, groundY - hover - 16 * s, 16.4 * s, 14.4 * s, 0, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    ctx.fillStyle = 'rgba(120,150,175,0.35)';
+    ctx.beginPath(); ctx.ellipse(cx, groundY - hover - 7 * s, 10 * s, 5 * s, 0, 0, Math.PI * 2); ctx.fill();
+    const jaw = (2 + surge * 3.4 + (view.reduce ? 0 : Math.max(0, Math.sin(t * 3.1)) * 1.6)) * s;
+    ctx.fillStyle = 'rgba(16,26,38,0.9)';
+    ctx.beginPath();
+    ctx.ellipse(cx, groundY - hover - 9 * s + jaw * 0.4, 8.5 * s, jaw, 0, 0, Math.PI);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,225,245,0.75)'; ctx.lineWidth = 1.8 * s; ctx.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(cx + side * 2.6 * s, groundY - hover - 23.5 * s);
+      ctx.lineTo(cx + side * 8.4 * s, groundY - hover - 21.5 * s);
+      ctx.stroke(); // angry brow
+    }
+    if (!view.reduce) {
+      ctx.fillStyle = 'rgba(168,200,224,0.30)';
+      for (const side of [-1, 1]) {
+        const puff = (t * 0.9 + (side > 0 ? 0.5 : 0)) % 1;
+        ctx.beginPath();
+        ctx.arc(cx + side * (4 + puff * 7) * s, groundY - hover - (13 - puff * 5) * s,
+          (1.6 + puff * 3.2) * s, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = 'rgba(210,140,120,0.12)';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(cx + side * 5.4 * s + lookX, groundY - hover - 19 * s + lookY, 5.5 * s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    ctx.fillStyle = 'rgba(225,236,245,0.72)';
     for (let i = -2; i <= 2; i++) {
       const tx = cx + i * 3.6 * s, ty = groundY - hover - 11 * s;
       ctx.beginPath();
@@ -1278,7 +1549,7 @@ export function createRenderer(canvas) {
       const c = level.tiles[y][x];
       let fill = 'rgba(90,120,140,0.16)';
       if (explored) {
-        fill = { '.': '#7d8f96', p: '#a97c4c', f: '#8d7a5e', g: '#2dd4bf', G: '#f5a623', '#': '#42525c', '~': '#17455e', L: '#e8e2d4', l: '#9fd8ce' }[c] || '#7d8f96';
+        fill = { '.': '#7d8f96', p: '#a97c4c', f: '#8d7a5e', g: '#2dd4bf', G: '#f5a623', '#': '#42525c', '~': '#17455e', L: '#e8e2d4', l: '#9fd8ce', k: '#c9a45c', D: '#6b5b48', o: '#cdd9f0', O: '#cdd9f0', x: '#8a7a66', '>': '#7fb6d9', '<': '#7fb6d9', '^': '#7fb6d9', v: '#7fb6d9' }[c] || '#7d8f96';
       }
       ctx.fillStyle = fill;
       ctx.fillRect(mx + x * cell + 0.5, my + y * cell + 0.5, cell - 1, cell - 1);
@@ -1300,6 +1571,14 @@ export function createRenderer(canvas) {
       ctx.beginPath();
       ctx.arc(mx + (x + 0.5) * cell, my + (y + 0.5) * cell, cell * 0.3, 0, Math.PI * 2);
       ctx.fill();
+    });
+    (level.motes || []).forEach(([x, y], i) => {
+      if (state.moteMask & (1 << i)) return;
+      ctx.fillStyle = '#ffe9b0';
+      ctx.beginPath(); ctx.arc(mx + (x + 0.5) * cell, my + (y + 0.5) * cell, cell * 0.22, 0, Math.PI * 2); ctx.fill();
+    });
+    moverCells(level, state.moverPhase || 0).forEach(([x, y]) => {
+      ctx.fillStyle = '#aeb9c2'; ctx.fillRect(mx + x * cell + 1, my + y * cell + 1, cell - 2, cell - 2);
     });
     const beast = beastAt(level, state.steps);
     if (beast) {
@@ -1336,11 +1615,11 @@ export function createRenderer(canvas) {
     const pts = tiles.map(([x, y]) => proj(x, y, 13));
     ctx.save();
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(90,55,0,0.55)'; ctx.lineWidth = 9 * s;
+    ctx.strokeStyle = 'rgba(70,52,30,0.42)'; ctx.lineWidth = 7 * s;
     ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y + 2 * s) : ctx.moveTo(x, y + 2 * s)); ctx.stroke();
     const grad = ctx.createLinearGradient(pts[0][0], pts[0][1], pts.at(-1)[0], pts.at(-1)[1]);
-    grad.addColorStop(0, '#b3a888'); grad.addColorStop(1, '#8f8162');
-    ctx.strokeStyle = grad; ctx.lineWidth = 3.0 * s;
+    grad.addColorStop(0, '#a89a7c'); grad.addColorStop(1, '#877a5e');
+    ctx.strokeStyle = grad; ctx.lineWidth = 2.4 * s;
     ctx.setLineDash(view.reduce ? [] : [14 * s, 7 * s]);
     ctx.lineDashOffset = view.reduce ? 0 : -t * 46 * s;
     ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
@@ -1356,10 +1635,10 @@ export function createRenderer(canvas) {
       ctx.fillStyle = '#d8c690'; ctx.fillText(label, wx, wy - 21.5 * s);
     }
     pts.forEach(([x, y], i) => {
-      if (!i) return;
-      ctx.fillStyle = '#b3a888'; ctx.strokeStyle = '#6d5f42'; ctx.lineWidth = 1.4 * s;
-      ctx.beginPath(); ctx.arc(x, y, 7.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#3a2400'; ctx.font = `900 ${10 * s}px system-ui, sans-serif`;
+      if (!i || i > 3) return; // number only the next three steps; the rest is a faint road
+      ctx.fillStyle = 'rgba(168,154,124,0.58)'; ctx.strokeStyle = 'rgba(90,76,52,0.8)'; ctx.lineWidth = 1.2 * s;
+      ctx.beginPath(); ctx.arc(x, y, 6.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#3a2c18'; ctx.font = `900 ${9 * s}px system-ui, sans-serif`;
       ctx.textAlign = 'center'; ctx.fillText(String(i), x, y + 3.5 * s);
     });
     ctx.restore();
@@ -1508,8 +1787,8 @@ export function createRenderer(canvas) {
     if (d.overBest !== null && d.overBest !== undefined) {
       const [kx, ky] = proj(view.keeperPos[0], view.keeperPos[1], 86);
       const waitPart = view._chalkWaits > 0
-        ? ` \u00b7 WAIT${view._chalkWaits > 1 ? ' \u00d7' + view._chalkWaits : ''}` : '';
-      pill(kx - 62 * s, ky, (d.overBest > 0 ? `+${d.overBest} OVER BEST` : 'ON PACE') + waitPart);
+        ? ` \u00b7 ${view._chalkWaits} WAIT${view._chalkWaits > 1 ? 'S' : ''} AHEAD ON ROUTE` : '';
+      pill(kx - 170 * s, ky - 30 * s, (d.overBest > 0 ? `SO FAR: +${d.overBest} STEPS VS BEST` : 'SO FAR: ON BEST PACE') + waitPart);
     }
     // Beast landing tile after a wait: dashed outer ring (intent arrow
     // already points there; this marks the exact tile it will occupy).
@@ -1554,7 +1833,8 @@ export function createRenderer(canvas) {
       (Math.abs(a.x - fx) + Math.abs(a.y - fy)) - (Math.abs(b.x - fx) + Math.abs(b.y - fy)));
     const labelSet = new Set();
     for (const it of reps) {
-      if (!seenKind.has(it.kind)) { seenKind.add(it.kind); labelSet.add(it); }
+      const group = it.kind.startsWith('GATE') ? 'GATE' : it.kind;
+      if (!seenKind.has(group)) { seenKind.add(group); labelSet.add(it); }
     }
     for (const it of items) {
       const [cx, cy] = proj(it.x, it.y, 18);
@@ -1565,17 +1845,18 @@ export function createRenderer(canvas) {
       diamond(cx, cy, s, 0.5); ctx.stroke();
       if (labelled && labelSet.has(it)) {
         const text = `${it.arrow} ${it.kind}`;
-        ctx.font = `900 ${13 * s}px system-ui, sans-serif`;
-        const w = ctx.measureText(text).width + 18 * s;
-        const ly = cy - 44 * s;
+        ctx.font = `900 ${17.5 * s}px system-ui, sans-serif`;
+        const w = ctx.measureText(text).width + 20 * s;
+        const ly = Math.max(64, cy - (it.kind.startsWith('GATE') ? 6 : 44) * s);
+        const lx = Math.max(W / 2 + w / 2 + 8, Math.min(W - 252 - w / 2, cx - (it.kind === 'RISES' ? 0 : 86 * s)) /* clear of Route Math + keeper */);
         ctx.fillStyle = 'rgba(6,20,32,0.92)';
-        ctx.beginPath(); ctx.roundRect(cx - w / 2, ly - 11 * s, w, 22 * s, 11 * s); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - 13 * s, w, 26 * s, 13 * s); ctx.fill();
         ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.2 * s; ctx.stroke();
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
-        ctx.fillText(text, cx, ly + 4.5 * s);
+        ctx.fillText(text, lx, ly + 5.5 * s);
         // Arrow from pill down to the flipping tile.
-        ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 2.2 * s; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(cx, ly + 12 * s); ctx.lineTo(cx, cy - 14 * s); ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3.2 * s; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(lx, ly + 14 * s); ctx.lineTo(cx, cy - 14 * s); ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.moveTo(cx, cy - 8 * s); ctx.lineTo(cx - 5 * s, cy - 17 * s); ctx.lineTo(cx + 5 * s, cy - 17 * s);
@@ -1583,6 +1864,56 @@ export function createRenderer(canvas) {
       }
       ctx.restore();
     }
+  }
+
+
+  // Expansion systems proved in-scene on the split frame: two labelled
+  // objects (key door, moon gate, drift stone, motes) with arrows, so
+  // depth is shown on the board, not only listed in the atlas.
+  function drawMechanicProof(v) {
+    const s = transform.scale;
+    const { level, state } = v;
+    const fx = v.focus?.x ?? level.w / 2, fy = v.focus?.y ?? level.h / 2;
+    const motesGot = (level.motes || []).filter((_, i) => state.moteMask & (1 << i)).length;
+    const candidates = [];
+    if (level.doors?.length) candidates.push({ at: level.doors[0],
+      text: state.openedMask ? '\u269f KEY DOOR \u00b7 OPENED' : '\u269f BRASS KEY OPENS THIS DOOR' });
+    if (level.portals?.length === 2) {
+      const near = [...level.portals].sort((a, b) =>
+        (Math.abs(a[0] - fx) + Math.abs(a[1] - fy)) - (Math.abs(b[0] - fx) + Math.abs(b[1] - fy)))[0];
+      candidates.push({ at: near, text: '\u263e MOON GATE TELEPORTS' });
+    }
+    if (level.movers?.length) candidates.push({ at: moverCells(level, state.moverPhase || 0)[0],
+      text: '\u25a6 DRIFT STONE SLIDES EACH TURN' });
+    if (level.motes?.length) {
+      const left = level.motes.filter((_, i) => !(state.moteMask & (1 << i)));
+      if (left.length) candidates.push({ at: left[0],
+        text: `\u2727 LIGHT MOTES ${motesGot}/${level.motes.length} COLLECTED` });
+    }
+    candidates.sort((a, b) =>
+      (Math.abs(a.at[0] - fx) + Math.abs(a.at[1] - fy)) - (Math.abs(b.at[0] - fx) + Math.abs(b.at[1] - fy)));
+    candidates.slice(0, 2).forEach((c, ci) => {
+      const [cx, cy] = proj(c.at[0], c.at[1], 30);
+      // Gold proof ring: the named object itself, not just its label.
+      ctx.save(); ctx.strokeStyle = 'rgba(255,217,138,0.95)'; ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.ellipse(cx, cy + 18 * s, 34 * s, 16 * s, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      ctx.font = `900 ${15 * s}px system-ui, sans-serif`;
+      const w = ctx.measureText(c.text).width + 20 * s;
+      const lx = Math.max(W / 2 + w / 2 + 8, Math.min(W - 252 - w / 2, cx) /* clear of Route Math */);
+      const ly = Math.max(70, cy - (88 + ci * 34) * s); // stagger above RISES/SINKS pills
+      ctx.fillStyle = 'rgba(6,20,32,0.92)';
+      ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - 12 * s, w, 24 * s, 12 * s); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,217,138,0.85)'; ctx.lineWidth = 1.4 * s; ctx.stroke();
+      ctx.fillStyle = '#ffe9a8'; ctx.textAlign = 'center';
+      ctx.fillText(c.text, lx, ly + 4.5 * s);
+      ctx.strokeStyle = 'rgba(255,217,138,0.9)'; ctx.lineWidth = 2 * s; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(lx, ly + 13 * s); ctx.lineTo(cx, cy - 12 * s); ctx.stroke();
+      ctx.fillStyle = '#ffe9a8';
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 6 * s); ctx.lineTo(cx - 5 * s, cy - 15 * s); ctx.lineTo(cx + 5 * s, cy - 15 * s);
+      ctx.closePath(); ctx.fill();
+    });
   }
 
   // --- Main draw -------------------------------------------------------------
@@ -1611,6 +1942,7 @@ export function createRenderer(canvas) {
     drawExit(t);
     if (!state.won) level.beacons.forEach(([x, y], i) => drawBeacon(x, y, t, !!(state.beaconMask & (1 << i))));
     level.shards.forEach(([x, y], i) => drawShard(x, y, t, !!(state.shardMask & (1 << i))));
+    if (!state.won) { drawMotes(t); drawMovers(t); }
     drawLighthouse(level.light, true, t);
     if (level.light2 && !state.won) drawLighthouse(level.light2, false, t);
     if (!state.won) drawBeast(t); // settlement right side: keeper + exit only
@@ -1623,6 +1955,19 @@ export function createRenderer(canvas) {
     drawHintArrow(t);
     drawParticles();
     drawAtmosphere(t);
+    if (state.won) {
+      // Dawn breaking over the settled harbour: warm wash from the exit
+      // side, so the right-hand scene reads as morning, not leftover night.
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      const s = transform.scale;
+      const [ex2, ey2] = proj(level.exit[0], level.exit[1], 30);
+      const dawn = ctx.createRadialGradient(ex2, ey2 - 60 * s, 10, ex2, ey2 - 60 * s, W * 0.55);
+      dawn.addColorStop(0, 'rgba(255,205,130,0.20)');
+      dawn.addColorStop(0.55, 'rgba(255,190,120,0.07)');
+      dawn.addColorStop(1, 'rgba(255,190,120,0)');
+      ctx.fillStyle = dawn; ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -1636,13 +1981,13 @@ export function createRenderer(canvas) {
       const focus = v.focus || { x: v.level.w / 2, y: v.level.h / 2, zoom: 1.4 };
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, W / 2, H); ctx.clip();
-      drawScene({ ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.20, fy: 0.56 } });
+      drawScene({ ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.25, fy: 0.54 } });
       drawSplitDiff(v, false); // left: outlines only, compare against right
       ctx.restore();
       ctx.save();
       ctx.beginPath(); ctx.rect(W / 2, 0, W / 2, H); ctx.clip();
       drawScene({
-        ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.70, fy: 0.56 },
+        ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.75, fy: 0.54 },
         state: { ...v.state, a: v.split.nextA, steps: v.state.steps + 1 },
         beamFloat: v.beamFloat + 1,
         raise: v.split.raise, gateOpen: v.split.gateOpen,
@@ -1650,13 +1995,14 @@ export function createRenderer(canvas) {
         chalkPoints: null, previewOn: false, intentOn: false,
       });
       drawSplitDiff(v, true); // right: RISES / SINKS / GATE OPENS labelled
+      drawMechanicProof(v); // key door / moon gate proved in-scene
       ctx.restore();
       view = v;
       // Divider + time labels (white on dark; EXIT green stays focal).
       ctx.fillStyle = 'rgba(235,246,252,0.85)';
       ctx.fillRect(W / 2 - 1.5, 0, 3, H);
       const label = (cx, text) => {
-        ctx.font = '900 16px system-ui, sans-serif';
+        ctx.font = '900 18px system-ui, sans-serif';
         const w = ctx.measureText(text).width + 28;
         ctx.fillStyle = 'rgba(6,20,32,0.88)';
         ctx.beginPath(); ctx.roundRect(cx - w / 2, 16, w, 34, 17); ctx.fill();
@@ -1664,7 +2010,7 @@ export function createRenderer(canvas) {
         ctx.fillText(text, cx, 38);
       };
       label(W * 0.25, `NOW \u00b7 BEAM ${names[v.state.a]}`);
-      label(W * 0.60, `NEXT STEP \u00b7 BEAM ${names[v.split.nextA]}`);
+      label(W * 0.695, `NEXT STEP \u00b7 BEAM ${names[v.split.nextA]}`);
       ctx.font = '900 13px system-ui, sans-serif';
       const mid = '+1 STEP';
       const mw = ctx.measureText(mid).width + 22;

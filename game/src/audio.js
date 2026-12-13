@@ -356,6 +356,28 @@ export const sfx = {
     tone(110, 1.5, { gain: 0.05, delay: 0.55, slideTo: 82.4 });
     noiseBurst(1.2, { freq: 350, gain: 0.06, q: 0.6, delay: 0.3 });
   },
+  anchor() {
+    if (!state.sfxOn) return;
+    noiseBurst(0.18, { freq: 240, gain: 0.12, q: 1.2 });
+    tone(82.4, 0.42, { type: 'triangle', gain: 0.11, slideTo: 61.7 });
+    tone(164.8, 0.3, { type: 'triangle', gain: 0.05, delay: 0.08 });
+  },
+  lantern() {
+    if (!state.sfxOn) return;
+    noiseBurst(0.3, { freq: 900, gain: 0.05, q: 0.9 });
+    tone(880, 0.35, { type: 'triangle', gain: 0.07, slideTo: 1174.7, echo: 0.45 });
+    tone(1760, 0.4, { gain: 0.035, delay: 0.12, echo: 0.5 });
+  },
+  whistle() {
+    if (!state.sfxOn) return;
+    tone(1568, 0.34, { type: 'triangle', gain: 0.09, slideTo: 2093, echo: 0.7 });
+    tone(2349, 0.42, { gain: 0.045, delay: 0.16, echo: 0.8 });
+  },
+  relic() {
+    if (!state.sfxOn) return;
+    [784, 987.8, 1174.7, 1568].forEach((f, i) =>
+      tone(f, 0.55, { type: 'triangle', gain: 0.1, delay: i * 0.09, echo: 0.6 }));
+  },
   unlockDoor() {
     if (!state.sfxOn) return;
     tone(783.99, 0.4, { gain: 0.11, echo: 0.5 });

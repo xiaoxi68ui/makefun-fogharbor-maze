@@ -3,6 +3,8 @@
 import {
   PARSED_LEVELS, newGame, step, solve, hint, isLit, beastAt, generateEndless,
   starsFor, starBreakdown, ACTIONS, parTimeFor, timeState, shardsDone, planRoute, chalkRoute, decisionStats,
+  ACTS, FLOORS, TOOLS, RELICS, unlockedRelics, relicMods, scoreFor, beastAtState,
+  moverCells, keysHeld, motesDone,
 } from './logic.js';
 import { createRenderer } from './render.js';
 import { sfx, setMusicOn, setSfxOn, isMusicOn, isSfxOn, setUrgent } from './audio.js';
@@ -40,10 +42,11 @@ let elapsed = 0, timerRunning = false;
 let parTime = parTimeFor(optimal);
 let urgent = false, dangerCooldownUntil = 0;
 let hintDir = null, hintUntil = 0;
-let chalkCharges = 3, chalkPoints = null, chalkUntil = 0;
+let chalkCharges = 3, chalkMax = 3, chalkPoints = null, chalkUntil = 0;
 let previewOn = true, intentOn = true;
 let shotMode = false, splitView = null; // screenshot staging: board + Route Math only
 let statsCache = { key: '', stats: null };
+let selectedFloor = 0;
 let toastTimer = 0;
 
 // Animation state (visual only; rules already applied to `state`). The
@@ -59,13 +62,14 @@ const anim = {
   beamFloat: level.beam0, beamFrom: level.beam0, beamTo: level.beam0, beamT: 1,
   raise: new Map(), gateOpen: new Map(), plankDip: new Map(),
   particles: [], rings: [], trauma: 0, frozen: false, focus: null,
+  moverMotions: [], moverPos: [],
 };
 
 function resetAnim() {
   snapMotion(anim.keeperMotion, state.x, state.y, { face: 1 });
   anim.keeperPos = [state.x, state.y];
   anim.gaitAmp = 0;
-  const beast = beastAt(level, state.steps);
+  const beast = beastAtState(state);
   anim.beastMotion = beast
     ? createMotion(beast[0], beast[1], { omega: 9.5, zeta: 1.05 })
     : null;
@@ -79,6 +83,9 @@ function resetAnim() {
     if (c === 'g' || c === 'G') anim.gateOpen.set(x + ',' + y, (c === 'g') === (state.a % 2 === 0) ? 1 : 0);
   }
   anim.particles = []; anim.rings = []; anim.trauma = 0; anim.focus = null;
+  anim.moverPos = moverCells(level, state.moverPhase || 0).map((c) => [...c]);
+  anim.moverMotions = anim.moverPos.map(([mx, my]) =>
+    createMotion(mx, my, { omega: 8.5, zeta: 1.12 }));
 }
 
 function startLevel(idx, seed = null) {
@@ -93,14 +100,15 @@ function startLevel(idx, seed = null) {
     level = PARSED_LEVELS[idx];
     optimal = solve(level)?.steps ?? null;
   }
-  state = newGame(level);
+  const mods = relicMods(progress);
+  state = newGame(level, mods);
   undoStack = [];
   elapsed = 0; timerRunning = false;
-  parTime = parTimeFor(optimal);
+  parTime = Math.round(parTimeFor(optimal, level) * mods.parMult);
   urgent = false; setUrgent(false);
   document.body.classList.remove('urgent', 'urgent-reduce');
   $('timerChip').classList.remove('urgent');
-  hintDir = null; chalkCharges = 3; chalkPoints = null; statsCache.key = ''; splitView = null;
+  hintDir = null; chalkMax = 3 + mods.chalk; chalkCharges = chalkMax; chalkPoints = null; statsCache.key = ''; splitView = null;
   resetAnim();
   anim.frozen = false;
   screen = 'play';
@@ -109,10 +117,14 @@ function startLevel(idx, seed = null) {
   $('pauseOverlay').classList.add('hidden');
   $('winOverlay').classList.add('hidden');
   $('timeoutOverlay').classList.add('hidden');
+  if (levelIndex >= 0) selectedFloor = level.floor;
   $('levelName').textContent = levelIndex >= 0
-    ? `${levelIndex + 1}. ${level.name}`
+    ? `Floor ${level.floor + 1}/31 · Chamber ${level.chamber}/4 · Level ${levelIndex + 1} ${level.name}`
     : level.name;
-  $('tip').innerHTML = `<b>${level.name}</b> — ${level.tip}`;
+  $('tip').innerHTML = `<b>${levelIndex >= 0
+    ? `Floor ${level.floor + 1} ${level.floorName} · ${level.actName} · `
+    : ''}${level.name}${level.trial ? ' · TIDE TRIAL' : ''}</b> — ${level.tip}`;
+  renderRelicPanel();
   updateHud();
 }
 
@@ -127,30 +139,54 @@ function updateHud() {
   $('steps').textContent = state.steps;
   $('optimal').textContent = optimal ?? '–';
   $('timer').textContent = fmtTime(Math.ceil(timeState(elapsed, parTime).remaining));
-  $('shards').textContent = `◆ ${countBits(state.shardMask)}/${level.shards.length}`;
+  $('shards').textContent = `◆ ${countBits(state.shardMask)}/${level.shards.length}`
+    + (level.keys?.length ? ` · ⚿ ${keysHeld(state)}` : '')
+    + (level.motes?.length ? ` · ✧ ${countBits(state.moteMask)}/${level.motes.length}` : '');
   $('beacons').textContent = `✦ ${countBits(state.beaconMask)}/${level.beacons.length}`;
   $('beaconChip').style.display = level.beacons.length ? '' : 'none';
   const names = ['E →', 'SE ↘', 'S ↓', 'SW ↙', 'W ←', 'NW ↖', 'N ↑', 'NE ↗'];
   $('beamLabel').textContent = names[state.a];
   $('btnUndo').disabled = undoStack.length === 0;
-  const sKey = [state.x, state.y, state.a, state.steps, state.shardMask].join('|');
+  const sKey = [state.x, state.y, state.a, state.steps, state.shardMask, state.keyMask, state.openedMask, state.moteMask, state.crackedMask, state.moverPhase, state.freezeTurns].join('|');
   if (statsCache.key !== sKey) statsCache = { key: sKey, stats: decisionStats(state, optimal) };
   const ds = statsCache.stats;
   $('dRemaining').innerHTML = ds.remaining === null ? '—' : `${ds.remaining}<small> steps</small>`;
-  $('dWait').textContent = ds.waitCost === null ? '—' : (ds.waitCost <= 0 ? 'FREE' : `+${ds.waitCost}`);
+  $('dWait').innerHTML = ds.waitCost === null ? '—' : `+${Math.max(0, ds.waitCost)}<small> steps</small>`;
   $('dWait').className = 'v'; // FREE prints white: EXIT green is the only saturated focal
   $('dBeast').textContent = ds.beastDist === null ? 'NONE HERE'
-    : ds.beastMovesHere ? 'HERE NEXT!' : `${ds.beastDist} away`;
+    : ds.beastMovesHere ? 'HERE NEXT!' : `${ds.beastDist} tiles`;
   $('dBeast').className = 'v danger' + (ds.beastDist === null ? ' none' : '');
   const gateWord = ds.gatesPresent
-    ? `NEXT: ${ds.gatesNext.toUpperCase()} GATE`
-    : `NEXT: BEAM ${names[ds.beamNext].split(' ')[0]}`;
-  const beastWord = ds.beastAfterWaitDist === null ? 'NO BEAST HERE'
+    ? `NEXT STEP: ${ds.gatesNext.toUpperCase()} GATE OPENS`
+    : `NEXT STEP: BEAM TURNS ${names[ds.beamNext].split(' ')[0]}`;
+  const mechWord = ds.doorsTotal && ds.doorsOpen < ds.doorsTotal
+    ? (ds.keysHeld > 0 ? 'KEY READY · DOOR AHEAD' : 'FIND THE BRASS KEY')
+    : ds.motesTotal && ds.motes < ds.motesTotal ? `MOTES ${ds.motes}/${ds.motesTotal} · COLLECTOR BONUS`
+    : ds.trial ? 'TIDE TRIAL · CLOCK IS TIGHT' : null;
+  const beastWord = mechWord && ds.beastAfterWaitDist === null ? mechWord
+    : ds.beastAfterWaitDist === null ? 'NO BEAST HERE'
     : ds.beastMovesHere ? 'WAIT = CAUGHT'
-    : `BEAST ${ds.beastAfterWaitDist} AFTER WAIT`;
+    : `IF YOU WAIT: BEAST ${ds.beastAfterWaitDist} TILES AWAY`;
   // Two big lines only — the forecast is a decision, not a footnote.
   $('dForecast').innerHTML = `<div>${gateWord}</div><div class="fc2">${beastWord}</div>`;
-  $('chalkCharges').textContent = '●'.repeat(chalkCharges) + '○'.repeat(3 - chalkCharges);
+  $('dScore').textContent = scoreFor(state, optimal, elapsed).toLocaleString('en-US');
+  $('dDead').textContent = `${ds.deadEnd.pct}%`;
+  $('dDead').title = `Wrong turn costs up to +${ds.deadEnd.wrongCost} steps`;
+  $('chalkCharges').textContent = '●'.repeat(chalkCharges) + '○'.repeat(Math.max(0, chalkMax - chalkCharges));
+  for (const [id, key] of [['anchorCharges','anchor'],['lanternCharges','lantern'],['whistleCharges','whistle'],
+    ['prismCharges','prism'],['bellCharges','bell'],['hookCharges','hook']]) {
+    const n = state.charges?.[key] ?? 0;
+    $(id).textContent = '●'.repeat(n) + '○'.repeat(Math.max(0, 2 - n));
+  }
+  $('toolAnchor').disabled = !(state.charges?.anchor > 0);
+  $('toolLantern').disabled = !(state.charges?.lantern > 0);
+  $('toolWhistle').disabled = !(state.charges?.whistle > 0);
+  $('toolPrism').disabled = !(state.charges?.prism > 0);
+  $('toolBell').disabled = !(state.charges?.bell > 0);
+  $('toolHook').disabled = !(state.charges?.hook > 0);
+  $('toolAnchor').classList.toggle('on', !!state.anchored);
+  $('toolLantern').classList.toggle('on', state.lanternTurns > 0);
+  $('toolBell').classList.toggle('on', state.freezeTurns > 0);
   $('toolChalk').disabled = chalkCharges <= 0;
   $('toolChalk').classList.toggle('on', !!chalkPoints);
   $('toolPreview').classList.toggle('on', previewOn);
@@ -261,17 +297,32 @@ function doAction(action) {
   // velocity carries over, so chained steps never stall or jerk. Being
   // caught sends him hurrying home on a softer spring.
   const caught = r.events.some((e) => e.type === 'caught');
+  const portal = r.events.find((e) => e.type === 'portal');
   const [dx, dy] = ACTIONS[action];
-  retargetMotion(anim.keeperMotion, state.x, state.y, {
-    face: dx - dy !== 0 ? dx - dy : null,
-    omega: caught ? 7.5 : 14,
+  if (portal && !caught) {
+    // Moon gate: vanish here, arrive there — no walk across the harbour.
+    burst(portal.from[0], portal.from[1], 26, '#cdd9f0', 22, 52);
+    ring(portal.from[0], portal.from[1], 14, '#cdd9f0');
+    snapMotion(anim.keeperMotion, state.x, state.y, { face: dx - dy !== 0 ? dx - dy : 1 });
+    burst(state.x, state.y, 26, '#cdd9f0', 22, 52);
+    ring(state.x, state.y, 14, '#cdd9f0');
+  } else {
+    retargetMotion(anim.keeperMotion, state.x, state.y, {
+      face: dx - dy !== 0 ? dx - dy : null,
+      omega: caught ? 7.5 : 14,
+    });
+  }
+  // Drift stones grind along their tracks on heavy springs.
+  moverCells(level, state.moverPhase || 0).forEach(([mx, my], i) => {
+    if (anim.moverMotions[i]) retargetMotion(anim.moverMotions[i], mx, my);
   });
-  // Beam sweeps one index forward, monotonically.
+  // Beam sweeps one index forward (Prism sweeps it back).
   anim.beamFrom = anim.beamFloat;
-  anim.beamTo = Math.floor(anim.beamFloat) + 1;
-  if (anim.beamTo - anim.beamFrom < 0.35) anim.beamTo += 0; // keep snappy
+  anim.beamTo = state.a === prev.a ? anim.beamFloat
+    : action === 'prism' ? Math.ceil(anim.beamFloat) - 1
+    : Math.floor(anim.beamFloat) + 1;
   anim.beamT = 0;
-  const beast = beastAt(level, state.steps);
+  const beast = beastAtState(state);
   if (beast) {
     if (!anim.beastMotion) anim.beastMotion = createMotion(beast[0], beast[1], { omega: 9.5, zeta: 1.05 });
     retargetMotion(anim.beastMotion, beast[0], beast[1]);
@@ -286,14 +337,15 @@ function doAction(action) {
     const c = level.tiles[y][x];
     if (c === 'p' || c === 'f') {
       const was = isLit(level, x, y, prev.a), now = isLit(level, x, y, state.a);
-      if (!was && now) rose++; else if (was && !now) sank++;
+      if (!was && now) { rose++; if (rose <= 6 && !progress.reduce) burst(x, y, 4, 'rgba(170,225,250,0.8)', 5, 30); }
+      else if (was && !now) { sank++; if (sank <= 6 && !progress.reduce) burst(x, y, 2, 'rgba(140,190,220,0.55)', 4, 22); }
     } else if (c === 'g' || c === 'G') gatesFlipped++;
   }
   if (rose > 0) sfx.plankRise();
   if (sank > 0) sfx.plankSink();
   if (gatesFlipped > 0) sfx.gate();
   // Beast on the move; danger sting when it closes in.
-  const beastNow = beastAt(level, state.steps);
+  const beastNow = beastAtState(state);
   if (beastNow) {
     sfx.beastMove();
     const dist = Math.abs(beastNow[0] - state.x) + Math.abs(beastNow[1] - state.y);
@@ -320,6 +372,41 @@ function doAction(action) {
       anim.trauma = Math.min(1, anim.trauma + 0.65);
       burst(e.x, e.y, 24, '#ff5d47', 22, 60);
       toast('The fog beast caught you! Back to the start');
+    } else if (e.type === 'anchor') {
+      sfx.anchor(); banner('TIDE ANCHOR SET', 'BEAM HOLDS FOR YOUR NEXT MOVE', 1600);
+      toast('⚓ Anchor set — next move will not turn the beam');
+    } else if (e.type === 'lantern') {
+      sfx.lantern(); burst(state.x, state.y, 30, '#ffbe50', 26, 58); ring(state.x, state.y, 10, '#ffbe50');
+      banner('FOG LANTERN LIT', 'NEARBY PLANKS STAY UP · 4 TURNS', 1600);
+    } else if (e.type === 'whistle') {
+      sfx.whistle(); banner('ECHO WHISTLE', 'THE BEAST MISSES ITS STEP', 1600);
+      toast('🔔 Whistle — the beast holds still this turn');
+    } else if (e.type === 'key') {
+      sfx.shard(); burst(e.x, e.y, 26, '#c9a45c', 18, 48); ring(e.x, e.y, 12, '#c9a45c');
+      banner('BRASS KEY ⚿', 'LOCKED DOORS WILL OPEN', 1600); toast('Brass key collected ⚿');
+    } else if (e.type === 'door') {
+      sfx.unlockDoor(); burst(e.x, e.y, 30, '#c9a45c', 24, 56); ring(e.x, e.y, 14, '#c9a45c');
+      banner('DOOR OPEN', 'THE KEY TURNS · THE WAY IS CLEAR', 1600);
+    } else if (e.type === 'portal') {
+      sfx.beacon(); toast('Moon gate ☾ — across the harbour');
+    } else if (e.type === 'current') {
+      sfx.plankRise(); burst(e.to[0], e.to[1], 12, 'rgba(170,225,250,0.85)', 10, 36);
+      toast('The current carries you one extra tile');
+    } else if (e.type === 'cracked') {
+      sfx.plankSink(); anim.trauma = Math.min(1, anim.trauma + 0.22);
+      burst(e.x, e.y, 8, 'rgba(190,225,245,0.8)', 16, 42);
+      toast('The cracked pier falls behind you');
+    } else if (e.type === 'mote') {
+      sfx.shard(); burst(e.x, e.y, 28, '#ffe9b0', 12, 42);
+      toast(motesDone(state) ? 'All motes ✧ — collector bonus!' : `Light mote ✧ ${countBits(state.moteMask)}/${level.motes.length}`);
+    } else if (e.type === 'prism') {
+      sfx.beamTurn(); banner('PRISM LENS', 'THE BEAM TURNS BACK 45 DEGREES', 1500);
+    } else if (e.type === 'bell') {
+      sfx.whistle(); ring(state.x, state.y, 16, '#cdd9f0');
+      banner('STILLWATER BELL', 'BEAST AND DRIFT STONES FREEZE · 3 TURNS', 1600);
+    } else if (e.type === 'hook') {
+      sfx.beacon(); burst(state.x, state.y, 30, '#cdd9f0', 20, 52); ring(state.x, state.y, 14, '#cdd9f0');
+      banner('MOON HOOK', 'GRAPPLED TO THE BEACON', 1500);
     } else if (e.type === 'win') {
       onWin();
     }
@@ -344,11 +431,14 @@ function doUndo() {
   while (target > anim.beamFloat + 4) target -= 8;
   while (target < anim.beamFloat - 4) target += 8;
   anim.beamTo = target; anim.beamT = 0;
-  const beast = beastAt(level, state.steps);
+  const beast = beastAtState(state);
   if (beast) {
     if (!anim.beastMotion) anim.beastMotion = createMotion(beast[0], beast[1], { omega: 9.5, zeta: 1.05 });
     retargetMotion(anim.beastMotion, beast[0], beast[1]);
   }
+  moverCells(level, state.moverPhase || 0).forEach(([mx, my], i) => {
+    if (anim.moverMotions[i]) retargetMotion(anim.moverMotions[i], mx, my);
+  });
   updateHud();
 }
 
@@ -380,7 +470,7 @@ function toggleIntent() { intentOn = !intentOn; sfx.click(); toast(`Beast Intent
 
 function unlockLine() {
   if (levelIndex === PARSED_LEVELS.length - 1)
-    return 'UNLOCKED: ENDLESS HARBOUR — ANY SEED, BFS-VERIFIED';
+    return 'UNLOCKED: ENDLESS HARBOUR — ANY SEED YOU TYPE';
   if (levelIndex >= 0) return `NEXT: ${PARSED_LEVELS[levelIndex + 1].name.toUpperCase()} — NEW HARBOUR AHEAD`;
   return `NEXT SEED #${endlessSeed + 1} — SAME FOG RULES, NEW MAZE`;
 }
@@ -390,7 +480,7 @@ function endlessPreview() {
   // scene: raised wall blocks, plank bridges, lighthouse with beam wedge
   // and the green exit pillar — a place, not a pixel grid.
   const lv = generateEndless(2026);
-  const tw = 28.5, th = 14.25, ox = 178, oy = 34;
+  const tw = 28.5, th = 14.25, ox = 178, oy = 54;
   const iso = (x, y, z = 0) => [ox + (x - y) * tw / 2, oy + (x + y) * th / 2 - z];
   const pts = (arr) => arr.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(' ');
   const diamond = (x, y, z, fill) => {
@@ -456,9 +546,12 @@ function onWin() {
   ring(level.exit[0], level.exit[1], 12, '#ffd98a');
   const stars = starsFor(state, optimal);
   if (levelIndex >= 0) {
+    const before = new Set(unlockedRelics(progress).map((r) => r.id));
     const prevBest = progress.stars[levelIndex] || 0;
     if (stars > prevBest) progress.stars[levelIndex] = stars;
     saveProgress();
+    const fresh = unlockedRelics(progress).filter((r) => !before.has(r.id));
+    if (fresh.length) setTimeout(() => { sfx.relic(); toast(`Relic earned: ${fresh.map((r) => r.icon + ' ' + r.name).join(' · ')}`, 4200); }, 1400);
   }
   setTimeout(() => {
     if (!state.won) return;
@@ -466,13 +559,15 @@ function onWin() {
     $('winTitle').textContent = winTitleFor();
     $('winStars').innerHTML = [1, 2, 3].map((i) =>
       `<span class="${i <= stars ? '' : 'off'}">★</span>`).join('');
-    $('winWhy').textContent = starBreakdown(state, optimal).label;
+    setWinWhy();
     $('winUnlock').textContent = unlockLine();
     $('winPreview').innerHTML = endlessPreview();
     $('winSteps').textContent = state.steps;
     $('winBest').textContent = optimal ?? '–';
     $('winTime').textContent = fmtTime(elapsed);
     $('winBeacons').textContent = `${countBits(state.beaconMask)}/${level.beacons.length}`;
+    $('winMotes').textContent = level.motes?.length ? `${countBits(state.moteMask)}/${level.motes.length}` : '—';
+    $('winScore').textContent = scoreFor(state, optimal, elapsed).toLocaleString('en-US');
     $('btnNext').textContent = levelIndex === PARSED_LEVELS.length - 1
       ? '⚓ Endless harbour →'
       : levelIndex === -1 ? `Next seed #${endlessSeed + 1} →` : 'Next harbour →';
@@ -480,6 +575,12 @@ function onWin() {
     $('winOverlay').classList.remove('hidden');
     buildMenu();
   }, 950);
+}
+
+function setWinWhy() {
+  const icons = ['✓', '✦', '✧', '★'];
+  $('winWhy').innerHTML = starBreakdown(state, optimal).label
+    .split(' · ').map((part, i) => `<span>${icons[Math.min(i, 3)]} ${part}</span>`).join('');
 }
 
 function onTimeout() {
@@ -495,45 +596,97 @@ function onTimeout() {
   $('timeoutOverlay').classList.remove('hidden');
 }
 
-// --- Menu ---------------------------------------------------------------------
+function renderRelicPanel() {
+  const earned = unlockedRelics(progress);
+  const latest = earned[earned.length - 1];
+  $('relicPanel').innerHTML = latest
+    ? `<span class="relicBig" aria-hidden="true">${latest.icon}</span><span class="relicText">`
+      + `<span style="color:var(--gold);letter-spacing:.12em;font-size:11px;">★ RELIC EARNED · ${earned.length}/${RELICS.length} EQUIPPED</span><br>`
+      + `<b>${latest.name}</b> — ${latest.effect}`
+      + `<div style="color:var(--dim);font-size:11.5px;">9 keeper tools ride along: anchor · lantern · whistle · prism · bell · hook</div></span>`
+    : 'Clear harbours to earn relics';
+}
+
+// --- Menu / atlas -------------------------------------------------------------
 function buildMenu() {
   const grid = $('levelGrid');
   grid.innerHTML = '';
   let total = 0;
-  const nextIdx0 = PARSED_LEVELS.findIndex((_, i) => !(progress.stars[i] > 0));
-  PARSED_LEVELS.forEach((lv, i) => {
-    const st = progress.stars[i] || 0;
-    total += st;
+  const nextIdx = PARSED_LEVELS.findIndex((_, i) => !(progress.stars[i] > 0));
+  PARSED_LEVELS.forEach((_, i) => { total += progress.stars[i] || 0; });
+  if (selectedFloor < 0 || selectedFloor >= FLOORS.length)
+    selectedFloor = nextIdx === -1 ? FLOORS.length - 1 : PARSED_LEVELS[nextIdx].floor;
+  // Atlas ticks: every one of the 124 harbours, grouped by floor.
+  $('atlasTicks').innerHTML = PARSED_LEVELS.map((lv, i) => {
+    const cls = [progress.stars[i] > 0 ? 'done' : '', i === nextIdx ? 'current' : '',
+      lv.chamber === 1 && i > 0 ? 'floorStart' : ''].join(' ');
+    return `<i class="${cls}" title="Floor ${lv.floor + 1} · Level ${i + 1} ${lv.name}"></i>`;
+  }).join('');
+  // Floor tabs: all 31 floors, each with its four harbours.
+  $('floorTabs').innerHTML = '';
+  FLOORS.forEach((floor) => {
     const btn = document.createElement('button');
-    btn.className = 'btn levelBtn' + (i === nextIdx0 ? ' current' : i > nextIdx0 && nextIdx0 !== -1 ? ' future' : '');
-    // Tiny real map thumbnail + mechanism icons: 12 distinct harbours,
-    // not one maze renamed twelve times.
-    // Wall colour follows the harbour family, so the 12 thumbs prove
-    // environment variety (teal twin / plum beast / moss fog / blue).
+    const cleared = PARSED_LEVELS.slice(floor.range[0], floor.range[1])
+      .filter((_, j) => progress.stars[floor.range[0] + j] > 0).length;
+    btn.className = 'floorTab' + (floor.floor === selectedFloor ? ' on' : cleared === 4 ? ' done' : '');
+    btn.textContent = `F${floor.floor + 1}`;
+    btn.title = `Floor ${floor.floor + 1} ${floor.name} · Levels ${floor.range[0] + 1}-${floor.range[1]} · ${cleared}/4 cleared`;
+    btn.setAttribute('aria-label', btn.title);
+    btn.addEventListener('click', () => { sfx.unlock(); sfx.click(); selectedFloor = floor.floor; buildMenu(); });
+    $('floorTabs').appendChild(btn);
+  });
+  const floor = FLOORS[selectedFloor];
+  $('floorTitle').textContent =
+    `Floor ${floor.floor + 1}/31 · ${floor.name} · ${floor.actName} · Levels ${floor.range[0] + 1}-${floor.range[1]} · ${floor.focus}`;
+  // Selected floor: four large harbour cards with real map thumbnails.
+  for (let i = floor.range[0]; i < floor.range[1]; i++) {
+    const lv = PARSED_LEVELS[i];
+    const st = progress.stars[i] || 0;
+    const btn = document.createElement('button');
+    btn.className = 'btn levelBtn' + (i === nextIdx ? ' current' : i > nextIdx && nextIdx !== -1 ? ' future' : '');
+    // Wall colour follows the harbour family, so thumbs prove variety.
     const wall = lv.light2 ? '#2a7d8c' : lv.beast ? '#7a6d7e'
       : /Fog|Channel/.test(lv.name) ? '#4a7a5c' : '#386886';
     const cell = { '#': wall, '.': '#c9b489', p: '#8a6844', f: '#6d7f8c',
-      g: '#2dd4bf', G: '#f5a623', '~': '#123a52', L: '#ffd98a', l: '#9fe8d8' };
+      g: '#2dd4bf', G: '#f5a623', '~': '#123a52', L: '#ffd98a', l: '#9fd8ce',
+      k: '#c9a45c', D: '#6b5b48', o: '#cdd9f0', O: '#cdd9f0', x: '#8a7a66',
+      '>': '#7fb6d9', '<': '#7fb6d9', '^': '#7fb6d9', v: '#7fb6d9' };
     const rects = lv.tiles.map((row, y) => row.map((c, x) =>
       `<rect x="${x * 3}" y="${y * 3}" width="2.6" height="2.6" fill="${cell[c] || '#33566e'}"/>`).join('')).join('');
     const exitDot = `<rect x="${lv.exit[0] * 3}" y="${lv.exit[1] * 3}" width="2.6" height="2.6" fill="#3dffb0"/>`;
     const flat = lv.tiles.flat().join('');
-    const mech = [lv.light2 ? '✦✦ twin' : '', lv.beast ? '♞ beast' : '',
-      /[gG]/.test(flat) ? '⇄ gates' : '', flat.includes('f') ? '◌ fog' : '',
-      flat.includes('p') ? '▦ planks' : ''].filter(Boolean).slice(0, 1).join(' ');
+    const mech = [lv.keys.length ? '⚿ key door' : '', lv.portals.length ? '☾ moon gate' : '',
+      lv.movers.length ? '▦ drift stone' : '', lv.motes.length ? `✧ ${lv.motes.length} motes` : '',
+      lv.trial ? '⌛ tide trial' : '', lv.light2 ? '✦✦ twin' : '', lv.beast ? '♞ beast' : '',
+      /[><^v]/.test(flat) ? '≋ current' : '', flat.includes('x') ? '✕ cracked' : '',
+      /[gG]/.test(flat) ? '⇄ gates' : '', flat.includes('f') ? '◌ fog' : ''].filter(Boolean).slice(0, 2).join(' · ');
     btn.innerHTML = `<span class="stars">${'★'.repeat(st)}<span class="off">${'★'.repeat(3 - st)}</span></span>
       <svg class="thumb" preserveAspectRatio="xMidYMid slice" viewBox="0 0 ${lv.w * 3} ${lv.h * 3}" aria-hidden="true">${rects}${exitDot}</svg>
-      <span class="num">LEVEL ${i + 1}</span>
+      <span class="num">FLOOR ${lv.floor + 1} · CHAMBER ${lv.chamber}/4 · LEVEL ${i + 1}</span>
       <span class="nm">${lv.name}</span>
       <span class="mech">${mech}</span>`;
     btn.addEventListener('click', () => { sfx.unlock(); sfx.click(); startLevel(i); });
     grid.appendChild(btn);
-  });
+  }
   $('totalStars').textContent = `· ★ ${total}/${PARSED_LEVELS.length * 3}`;
-  const nextIdx = PARSED_LEVELS.findIndex((_, i) => !(progress.stars[i] > 0));
+  $('toolRow').innerHTML = TOOLS.map((t) =>
+    `<span>${t.name} <kbd>${t.key}</kbd> <small>— ${t.blurb}</small></span>`).join('');
+  const earnedIds = new Set(unlockedRelics(progress).map((r) => r.id));
+  $('relicCount').textContent = earnedIds.size;
+  const earnedList = RELICS.filter((r) => earnedIds.has(r.id));
+  const latest = earnedList[earnedList.length - 1];
+  const nextLocked = RELICS.find((r) => !earnedIds.has(r.id));
+  const needOf = (r) => r.need.stars ? `★ ${r.need.stars}` : `clear ${r.need.cleared} harbours`;
+  $('relicGrid').innerHTML = RELICS.map((r) => {
+    const got = earnedIds.has(r.id);
+    return `<div class="relic${got ? '' : ' locked'}" title="${r.name} — ${got ? r.effect : 'Locked · ' + needOf(r)}">${r.icon}${got ? `<small>${r.name}</small>` : ''}</div>`;
+  }).join('')
+    + `<div class="relicDetail">${latest ? `★ Latest: ${latest.icon} ${latest.name} — ${latest.effect}` : 'No relics yet — clear harbours to earn them'}`
+    + (nextLocked ? ` <span>· Next: ${nextLocked.icon} ${nextLocked.name} (${needOf(nextLocked)})</span>` : '')
+    + `</div>`;
   $('btnContinue').textContent = nextIdx === -1
-    ? '▶ Play again — Level 1'
-    : `▶ Play — Level ${nextIdx + 1}: ${PARSED_LEVELS[nextIdx].name}`;
+    ? '▶ Play again — Floor 1 · Level 1'
+    : `▶ Play — Floor ${PARSED_LEVELS[nextIdx].floor + 1} · Level ${nextIdx + 1}: ${PARSED_LEVELS[nextIdx].name}`;
   $('btnContinue').onclick = () => { sfx.unlock(); sfx.click(); startLevel(nextIdx === -1 ? 0 : nextIdx); };
 }
 
@@ -631,6 +784,10 @@ function update(dt) {
     advanceMotion(anim.beastMotion, dt, { reduce: !!progress.reduce });
     anim.beastPos = [anim.beastMotion.x, anim.beastMotion.y];
   }
+  anim.moverMotions.forEach((motion, i) => {
+    advanceMotion(motion, dt, { reduce: !!progress.reduce });
+    anim.moverPos[i] = [motion.x, motion.y];
+  });
   for (const [key, spring] of anim.plankDip) {
     advanceSpring(spring, dt);
     if (spring.value === 0 && spring.vel === 0) anim.plankDip.delete(key);
@@ -672,7 +829,7 @@ function draw() {
     beamFloat: anim.beamFloat,
     keeperPos: anim.keeperPos,
     keeperMotion: anim.keeperMotion, gaitAmp: anim.gaitAmp,
-    beastPos: anim.beastPos, beastMotion: anim.beastMotion,
+    beastPos: anim.beastPos, beastMotion: anim.beastMotion, moverPos: anim.moverPos,
     raise: anim.raise, gateOpen: anim.gateOpen, plankDip: anim.plankDip,
     particles: anim.particles, rings: anim.rings,
     hintDir, reduce: !!progress.reduce, shake, urgent,
@@ -709,11 +866,14 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'KeyC') doChalk();
   else if (e.code === 'KeyB') togglePreview();
   else if (e.code === 'KeyV') toggleIntent();
+  else if (e.code === 'KeyT') doAction('anchor');
+  else if (e.code === 'KeyF') doAction('lantern');
+  else if (e.code === 'KeyE') doAction('whistle');
+  else if (e.code === 'KeyQ') doAction('prism');
+  else if (e.code === 'KeyG') doAction('bell');
+  else if (e.code === 'KeyJ') doAction('hook');
   else if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
-  else if (e.code === 'KeyF') {
-    if (document.fullscreenElement) document.exitFullscreen();
-    else document.documentElement.requestFullscreen?.();
-  }
+
 });
 
 function togglePause() {
@@ -772,6 +932,12 @@ $('btnHint').addEventListener('click', doHint);
 $('toolChalk').addEventListener('click', doChalk);
 $('toolPreview').addEventListener('click', togglePreview);
 $('toolIntent').addEventListener('click', toggleIntent);
+$('toolAnchor').addEventListener('click', () => doAction('anchor'));
+$('toolLantern').addEventListener('click', () => doAction('lantern'));
+$('toolWhistle').addEventListener('click', () => doAction('whistle'));
+$('toolPrism').addEventListener('click', () => doAction('prism'));
+$('toolBell').addEventListener('click', () => doAction('bell'));
+$('toolHook').addEventListener('click', () => doAction('hook'));
 $('btnUndo').addEventListener('click', doUndo);
 $('btnWait').addEventListener('click', () => doAction('wait'));
 $('btnRestart').addEventListener('click', () => { sfx.click(); startLevel(levelIndex, endlessSeed); });
@@ -841,16 +1007,16 @@ function stageShot(kind, seed) {
   // Replay a real planned route (logic.planRoute): every shard in hand,
   // beacons lit, door unlocked and glowing, minimap filled by the walk
   // itself. Screenshots show the harbour mid-triumph, not locked doors.
-  const playRoute = (minBeacons = 1) => {
+  const playRoute = (minBeacons = 1, limit = Infinity) => {
     const route = planRoute(level, { minBeacons });
     if (!route) return null;
-    for (const action of route) {
+    for (const action of route.slice(0, limit)) {
       const r = step(state, action);
       if (!r) break;
       undoStack.push(state);
       state = r.state;
     }
-    elapsed = Math.min(parTime * 0.55, 24 + route.length * 1.6);
+    elapsed = Math.min(parTime * 0.55, 24 + Math.min(route.length, limit) * 1.6);
     timerRunning = true;
     resetAnim();
     updateHud();
@@ -868,21 +1034,32 @@ function stageShot(kind, seed) {
     for (let i = 0; i < 8; i++) update(1 / 60);
     anim.frozen = true;
   };
+  const stageCampaignProgress = (cleared = 72) => {
+    progress.stars = Object.fromEntries(
+      PARSED_LEVELS.map((_, i) => [i, i < cleared ? 2 + (i % 2) : 0]));
+  };
   if (kind === 'cover') {
-    startLevel(7); // Beast and Bridge: mid-triumph, chalk line, beast intent
+    startLevel(18); // Sunken Market: keeper, beast and open EXIT separated
     playRoute(1);
     stageWalk(hint(state));
     doChalk(); // no banner: EXIT pillar + Route Math carry the frame
     chalkUntil = performance.now() + 60000;
+    // Compress the night sky: board, keeper and door own the frame.
+    previewOn = false; updateHud(); // no SINKS labels competing with EXIT
+    anim.focus = { x: 10, y: 5.2, zoom: 0.88, fx: 0.44, fy: 0.57 };
   } else if (kind === 'map') {
-    startLevel(8);
-    progress.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 2, 7: 1 };
+    stageCampaignProgress(72); // same save as reward: Floor 19, 16/24 relics
+    startLevel(72);
     showMenu();
     anim.frozen = true;
   } else if (kind === 'reward') {
-    startLevel(9); // Crossed Beams: twin anti-phase beams + tide gates
-    playRoute(1);
-    stageWalk(hint(state));
+    stageCampaignProgress(72); // same save as the map shot: 16/24 relics
+    startLevel(112); // Fogbound Steps: key, moon gate, drift stone, motes, beast
+    // Stop near the door: next turn a plank rises, nine sink and the
+    // amber gate opens — all three flips in one frame.
+    playRoute(1, 54); // keeper/beast/key door/motes share one readable frame
+    renderRelicPanel();
+    anim.gaitAmp = 0.8; // mid-stride pose, keeper whole in both halves
     previewOn = false; updateHud();
     // True before/after split: left half is this exact board now, right
     // half is the same board one step later (beam +45 degrees, planks sink,
@@ -898,9 +1075,11 @@ function stageShot(kind, seed) {
     };
     const nextA = (state.a + 1) % 8;
     splitView = { nextA, ...mapsFor(nextA) };
-    anim.focus = { x: 9.4, y: 3.3, zoom: 1.08 }; // gates + planks + EXIT, keeper whole in both halves
+    anim.focus = { x: 13, y: 8, zoom: 0.77 }; // close-up: keeper, beast, key door, exit whole
+    anim.frozen = true;
   } else if (kind === 'settle') {
-    startLevel(11); // Keeper's Night solved: settlement / star rating
+    progress.stars = Object.fromEntries(PARSED_LEVELS.map((_, i) => [i, i < 123 ? 3 : 0]));
+    startLevel(123); // Floor 31 finale solved: settlement unlocks endless
     const sol = solve(level);
     for (const action of sol.actions) { const r = step(state, action); if (!r) break; state = r.state; }
     elapsed = 96; timerRunning = false;
@@ -912,15 +1091,18 @@ function stageShot(kind, seed) {
     const stars = starsFor(state, optimal);
     $('winTitle').textContent = winTitleFor();
     $('winStars').innerHTML = [1, 2, 3].map((i) => `<span class="${i <= stars ? '' : 'off'}">★</span>`).join('');
-    $('winWhy').textContent = starBreakdown(state, optimal).label;
+    setWinWhy();
     $('winUnlock').textContent = unlockLine();
     $('winPreview').innerHTML = endlessPreview();
     $('winSteps').textContent = state.steps;
     $('winBest').textContent = optimal ?? '–';
     $('winTime').textContent = fmtTime(elapsed);
     $('winBeacons').textContent = `${countBits(state.beaconMask)}/${level.beacons.length}`;
+    $('winMotes').textContent = level.motes?.length ? `${countBits(state.moteMask)}/${level.motes.length}` : '—';
+    $('winScore').textContent = scoreFor(state, optimal, elapsed).toLocaleString('en-US');
     document.body.classList.add('settled');
     $('winOverlay').classList.remove('hidden');
+    anim.focus = { x: level.exit[0] - 5, y: level.exit[1] + 1, zoom: 1.0, fx: 0.70, fy: 0.56 }; // keeper + EXIT right
     anim.frozen = true;
   } else if (kind === 'crossed') {
     startLevel(9); // Crossed Beams: twin beams + tide gates + fog planks
@@ -938,8 +1120,8 @@ function stageShot(kind, seed) {
     updateHud();
     anim.frozen = true;
   } else if (kind === 'levels') {
-    startLevel(8);
-    progress.stars = { 0: 3, 1: 3, 2: 2, 3: 3, 4: 2, 5: 3, 6: 2, 7: 1 };
+    stageCampaignProgress(72);
+    startLevel(72);
     showMenu();
   }
 }
@@ -969,8 +1151,8 @@ window.render_game_to_text = () => JSON.stringify({
   steps: state.steps, optimal, hits: state.hits,
   shards: [countBits(state.shardMask), level.shards.length],
   beacons: [countBits(state.beaconMask), level.beacons.length],
-  beast: beastAt(level, state.steps),
-  won: state.won, chalkCharges, previewOn, intentOn, decision: statsCache.stats, time: Math.round(elapsed), parTime,
+  beast: beastAtState(state),
+  won: state.won, chalkCharges, previewOn, intentOn, charges: state.charges, anchored: state.anchored, lanternTurns: state.lanternTurns, score: scoreFor(state, optimal, elapsed), relics: unlockedRelics(progress).length, decision: statsCache.stats, time: Math.round(elapsed), parTime,
   timeLeft: Math.round(timeState(elapsed, parTime).remaining), urgent,
   note: 'grid x east, y south; beam index 0=E clockwise, +1 per action',
 });
