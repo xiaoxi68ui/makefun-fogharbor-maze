@@ -18,13 +18,51 @@ export const ACTIONS = {
 };
 export const TOOL_ACTIONS = ['anchor', 'lantern', 'whistle', 'prism', 'bell', 'hook'];
 let solveCache = null; // campaign generation solves during module init
+const staticHeuristicCache = new WeakMap(); // ditto: declared before LEVELS build
 export const CURRENT_DIRS = { '>': [1, 0], '<': [-1, 0], '^': [0, -1], v: [0, 1] };
 export const ACTION_NAMES = ['N', 'S', 'E', 'W', 'wait'];
+
+// Corrupt-input guards: public helpers are called from save/menu/debug
+// paths as well as the solver, so malformed levels/states must fail
+// closed (null/false/zero) instead of throwing or looping forever.
+const finiteInt = (v, fallback = 0) => Number.isFinite(v) ? Math.trunc(v) : fallback;
+const clampInt = (v, lo, hi, fallback = lo) => Math.max(lo, Math.min(hi, finiteInt(v, fallback)));
+const maskBits = (v) => {
+  let n = Number.isFinite(v) ? Math.max(0, Math.trunc(v)) >>> 0 : 0;
+  let c = 0;
+  while (n) { c += n & 1; n >>>= 1; } // unsigned shift: negative masks cannot hang
+  return c;
+};
+const isPair = (v) => Array.isArray(v) && Number.isFinite(v[0]) && Number.isFinite(v[1]);
+const normAngle = (a) => ((finiteInt(a) % 8) + 8) % 8; // corrupt angles wrap, never go negative
+const validatedLevels = new WeakSet(); // solver calls step() constantly
+const validLevel = (level) => {
+  if (!level || typeof level !== 'object') return false;
+  if (validatedLevels.has(level)) return true;
+  const ok = Array.isArray(level.tiles) && level.tiles.length > 0
+    && level.tiles.every((row) => Array.isArray(row) && row.length > 0)
+    && Number.isInteger(level.w) && Number.isInteger(level.h)
+    && level.w > 0 && level.h > 0 && level.tiles.length >= level.h
+    && level.tiles.slice(0, level.h).every((row) => row.length >= level.w)
+    && isPair(level.start) && isPair(level.exit) && isPair(level.light)
+    && Array.isArray(level.shards) && Array.isArray(level.beacons)
+    // A hand-forged level missing its index maps / overlay lists must
+    // fail closed here, not throw inside walkable/step/solve.
+    && Array.isArray(level.portals) && Array.isArray(level.keys)
+    && Array.isArray(level.doors) && Array.isArray(level.cracked)
+    && Array.isArray(level.motes) && Array.isArray(level.movers)
+    && level.doorIndex instanceof Map && level.crackedIndex instanceof Map;
+  if (ok) validatedLevels.add(level);
+  return ok;
+};
+const validState = (s) => validLevel(s?.level)
+  && Number.isInteger(s.x) && Number.isInteger(s.y)
+  && s.x >= 0 && s.y >= 0 && s.x < s.level.w && s.y < s.level.h;
 
 // Beam angle index 0..7, 0 = east, increasing clockwise in grid space
 // (x east, y south), one index per player action.
 export function beamVector(a) {
-  const t = (a % 8) * Math.PI / 4;
+  const t = ((Number.isFinite(a) ? a : 0) % 8) * Math.PI / 4;
   return [Math.cos(t), Math.sin(t)];
 }
 
@@ -460,6 +498,11 @@ LEVELS.forEach((lv) => { lv.floorName = FLOORS[lv.floor].name; });
 // --- Parsing -----------------------------------------------------------------
 
 export function parseLevel(def) {
+  // Corrupt definitions fail closed instead of throwing on .grid/.length:
+  // a level with no readable grid rows is not a level at all.
+  if (!def || typeof def !== 'object' || Array.isArray(def)
+    || !Array.isArray(def.grid) || !def.grid.length
+    || !def.grid.every((r) => typeof r === 'string' && r.length)) return null;
   const h = def.grid.length;
   const w = Math.max(...def.grid.map((r) => r.length));
   const tiles = [];
@@ -484,27 +527,34 @@ export function parseLevel(def) {
     }
     tiles.push(row);
   }
+  // Overlay lists are sanitized to real coordinate pairs: a corrupt
+  // shard/beacon/mote/mover entry must not crash collect/render paths.
+  const pairs = (v) => Array.isArray(v) ? v.filter(isPair) : [];
+  const movers = (Array.isArray(def.movers) ? def.movers : [])
+    .filter((m) => Array.isArray(m?.path) && m.path.length >= 2 && m.path.every(isPair));
   return {
     ...def, w, h, tiles, start, exit, light, light2,
     keys, doors, cracked,
     portals: portalA && portalB ? [portalA, portalB] : [],
-    motes: def.motes || [], movers: def.movers || [],
+    motes: pairs(def.motes), movers,
     doorIndex: new Map(doors.map((c, i) => [c.join(','), i])),
     crackedIndex: new Map(cracked.map((c, i) => [c.join(','), i])),
     moverBlocked: [0, 1].map((phase) => new Set(
-      (def.movers || []).map((m, i) => m.path[(phase + (m.offset || 0) + i) % 2].join(',')))),
-    shards: def.shards || [], beacons: def.beacons || [],
-    cone: def.cone ?? 0.66, // beam half-angle, radians (~37.8 deg): a wide sweep
+      movers.map((m, i) => m.path[((phase + finiteInt(m.offset) + i) % 2 + 2) % 2].join(',')))),
+    shards: pairs(def.shards), beacons: pairs(def.beacons),
+    cone: Number.isFinite(def.cone) ? def.cone : 0.66, // beam half-angle, radians (~37.8 deg): a wide sweep
     // so a two-plank bridge stays up across the step that turns the beam
   };
 }
 
 export const PARSED_LEVELS = LEVELS.map(parseLevel);
 
+
 // --- Beam / walkability ------------------------------------------------------
 
 // Is tile (x,y) inside a beam when the main beam angle index is `a`?
 export function isLit(level, x, y, a) {
+  if (!validLevel(level) || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(a)) return false;
   const check = (lx, ly, ang) => {
     const dx = x - lx, dy = y - ly;
     const dist = Math.hypot(dx, dy);
@@ -513,83 +563,93 @@ export function isLit(level, x, y, a) {
     return angleDiff(Math.atan2(dy, dx), ang * Math.PI / 4) <= level.cone;
   };
   if (check(level.light[0], level.light[1], a)) return true;
-  return !!(level.light2 && check(level.light2[0], level.light2[1], (a + 4) % 8));
+  return !!(isPair(level.light2) && check(level.light2[0], level.light2[1], (a + 4) % 8));
 }
 
 export function moverCells(level, phase = 0) {
-  return (level.movers || []).map((m, i) => m.path[(phase + (m.offset || 0) + i) % 2]);
+  if (!validLevel(level) || !Array.isArray(level.movers)) return [];
+  const ph = finiteInt(phase);
+  return level.movers
+    .filter((m) => Array.isArray(m?.path) && m.path.length && m.path.every(isPair))
+    .map((m, i) => m.path[((ph + finiteInt(m.offset) + i) % 2 + 2) % 2]);
 }
 export function keysHeld(s) {
-  if (!s) return 0;
-  const count = (n) => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
-  return count(s.keyMask || 0) - count(s.openedMask || 0);
+  if (!s || typeof s !== 'object') return 0;
+  return Math.max(0, maskBits(s.keyMask) - maskBits(s.openedMask));
 }
 export function walkable(level, x, y, a, from = null) {
-  if (x < 0 || y < 0 || x >= level.w || y >= level.h) return false;
+  if (!validLevel(level) || !Number.isInteger(x) || !Number.isInteger(y) || !Number.isFinite(a)
+    || x < 0 || y < 0 || x >= level.w || y >= level.h) return false;
   const c = level.tiles[y][x];
   // A drift stone on its track blocks entry this turn.
-  if (from && level.moverBlocked?.[from.moverPhase || 0]?.has(x + ',' + y)) return false;
-  if (c === '.' || c === 'k' || c === 'o' || c === 'O' || CURRENT_DIRS[c]) return true;
+  if (from && level.moverBlocked?.[finiteInt(from.moverPhase) & 1]?.has(x + ',' + y)) return false;
+  if (c === '.' || c === 'k' || c === 'o' || c === 'O' || Object.hasOwn(CURRENT_DIRS, c)) return true;
   if (c === 'x') {
     if (!from) return true;
-    const i = level.crackedIndex.get(x + ',' + y) ?? -1;
-    return i < 0 || !(from.crackedMask & (1 << i));
+    const i = level.crackedIndex?.get(x + ',' + y) ?? -1;
+    return i < 0 || !(finiteInt(from.crackedMask) & (1 << i));
   }
   if (c === 'D') {
     if (!from) return false;
-    const i = level.doorIndex.get(x + ',' + y) ?? -1;
-    return (i >= 0 && !!(from.openedMask & (1 << i))) || keysHeld(from) > 0;
+    const i = level.doorIndex?.get(x + ',' + y) ?? -1;
+    return (i >= 0 && !!(finiteInt(from.openedMask) & (1 << i))) || keysHeld(from) > 0;
   }
   if (c === 'p' || c === 'f') {
     if (isLit(level, x, y, a)) return true;
     // Fog Lantern: planks within two tiles of the keeper stay up.
-    return !!(from && from.lanternTurns > 0 &&
+    return !!(from && Number.isFinite(from.x) && Number.isFinite(from.y) && from.lanternTurns > 0 &&
       Math.abs(x - from.x) + Math.abs(y - from.y) <= 2);
   }
-  if (c === 'g') return a % 2 === 0;
-  if (c === 'G') return a % 2 === 1;
+  if (c === 'g') return normAngle(a) % 2 === 0;
+  if (c === 'G') return normAngle(a) % 2 === 1;
   return false;
 }
 
 // Beast tile after `steps` player actions (ping-pong along its path).
 export function beastAt(level, steps) {
-  if (!level.beast) return null;
+  if (!validLevel(level) || !Array.isArray(level.beast?.path) || !level.beast.path.length
+    || !level.beast.path.every(isPair)) return null;
   const path = level.beast.path;
   if (path.length === 1) return path[0];
   const cycle = 2 * (path.length - 1);
-  let i = steps % cycle;
+  const st = Number.isFinite(steps) ? Math.max(0, Math.trunc(steps)) : 0;
+  let i = st % cycle;
   if (i >= path.length) i = cycle - i;
   return path[i];
 }
 
 export function beastCycle(level) {
-  if (!level.beast || level.beast.path.length < 2) return 1;
+  if (!validLevel(level) || !Array.isArray(level.beast?.path) || level.beast.path.length < 2) return 1;
   return 2 * (level.beast.path.length - 1);
 }
 
 export function beastAtState(s) {
-  return beastAt(s.level, s.steps + (s.beastOffset || 0));
+  if (!validState(s)) return null;
+  return beastAt(s.level, finiteInt(s.steps) + finiteInt(s.beastOffset));
 }
 
 // --- Game state --------------------------------------------------------------
 
 export function newGame(level, mods = {}) {
+  if (!validLevel(level)) return null;
+  if (!mods || typeof mods !== 'object' || Array.isArray(mods)) mods = {};
+  const charge = (v) => 2 + clampInt(v, 0, 99, 0);
   const s = {
     level, x: level.start[0], y: level.start[1],
-    a: level.beam0 % 8, steps: 0, hits: 0,
+    a: ((finiteInt(level.beam0) % 8) + 8) % 8, steps: 0, hits: 0,
     shardMask: 0, beaconMask: 0, keyMask: 0, openedMask: 0,
     moteMask: 0, crackedMask: 0, moverPhase: 0, won: false,
     explored: new Set(),
     charges: {
-      anchor: 2 + (mods.anchor || 0),
-      lantern: 2 + (mods.lantern || 0),
-      whistle: 2 + (mods.whistle || 0),
-      prism: 2 + (mods.prism || 0),
-      bell: 2 + (mods.bell || 0),
-      hook: 2 + (mods.hook || 0),
+      anchor: charge(mods.anchor),
+      lantern: charge(mods.lantern),
+      whistle: charge(mods.whistle),
+      prism: charge(mods.prism),
+      bell: charge(mods.bell),
+      hook: charge(mods.hook),
     },
     anchored: false, lanternTurns: 0, freezeTurns: 0, beastOffset: 0,
-    scoreMult: mods.scoreMult || 1,
+    scoreMult: Number.isFinite(mods.scoreMult) && mods.scoreMult > 0 ? Math.min(10, mods.scoreMult) : 1,
   };
   markExplored(s);
   collectAt(s, []);
@@ -630,11 +690,30 @@ function collectAt(s, events) {
 }
 
 export function shardsDone(s) {
-  return s.shardMask === (1 << s.level.shards.length) - 1;
+  return validState(s) && finiteInt(s.shardMask) === (1 << s.level.shards.length) - 1;
 }
 export function motesDone(s) {
-  return !(s.level.motes || []).length ||
-    s.moteMask === (1 << s.level.motes.length) - 1;
+  if (!validState(s)) return false;
+  const motes = Array.isArray(s.level.motes) ? s.level.motes : [];
+  return !motes.length || finiteInt(s.moteMask) === (1 << motes.length) - 1;
+}
+
+// Moon Hook target: nearest beacon within five tiles with footing up
+// right now (lit or not — grappling to a lit beacon is still a move).
+// One definition for step() and the HUD button, so the button can
+// never disagree with the rule about whether the hook would fizzle.
+export function hookTargetFor(s) {
+  if (!validState(s)) return null;
+  let best = Infinity, target = null;
+  for (const [bx, by] of s.level.beacons) {
+    const d = Math.abs(bx - s.x) + Math.abs(by - s.y);
+    // Never grapple onto a sunk plank: the beacon post may stand in
+    // the water, but the keeper needs footing that is up right now.
+    if (d > 0 && d <= 5 && d < best && walkable(s.level, bx, by, s.a, s)) {
+      best = d; target = [bx, by];
+    }
+  }
+  return target;
 }
 
 // Apply one action. Returns {state, events} or null when the move is blocked
@@ -643,37 +722,43 @@ export function motesDone(s) {
 // collectibles are gathered, currents carry, moon gates teleport, and a
 // cracked pier falls once the keeper has left it.
 export function step(s, action, light = false) {
-  if (s.won) return null;
+  // hasOwn, not truthiness: '__proto__'/'constructor'/'toString' resolve
+  // through Object.prototype and would crash the destructure below.
+  if (!validState(s) || s.won || !Object.hasOwn(ACTIONS, action)) return null;
   const [dx, dy] = ACTIONS[action];
   let nx = s.x + dx, ny = s.y + dy;
   const isTool = TOOL_ACTIONS.includes(action);
-  if (isTool && !(s.charges && s.charges[action] > 0)) return null;
+  if (isTool && !(s.charges && Number.isFinite(s.charges[action]) && s.charges[action] > 0)) return null;
+  if (action === 'anchor' && s.anchored) return null; // already held: do not burn a charge
+  // No-target tools must not burn a charge (or a step, or the beam):
+  // 73 harbours have no beast to whistle at, 50 have nothing to freeze.
+  if (action === 'whistle' && !s.level.beast) return null;
+  if (action === 'bell' && !s.level.beast && !(s.level.movers || []).length) return null;
   if (!isTool && action !== 'wait' && !walkable(s.level, nx, ny, s.a, s)) return null;
   // Moon Hook: grapple to the nearest beacon within five tiles.
-  let hookTarget = null;
   if (action === 'hook') {
-    let best = Infinity;
-    for (const [bx, by] of s.level.beacons) {
-      const d = Math.abs(bx - s.x) + Math.abs(by - s.y);
-      if (d > 0 && d <= 5 && d < best) { best = d; hookTarget = [bx, by]; }
-    }
+    const hookTarget = hookTargetFor(s);
     if (!hookTarget) return null;
     [nx, ny] = hookTarget;
   }
-  const frozen = action === 'bell' || (s.freezeTurns || 0) > 0;
+  const frozen = action === 'bell' || clampInt(s.freezeTurns, 0, 99, 0) > 0;
   const ns = {
-    ...s, x: nx, y: ny, steps: s.steps + 1,
+    ...s, x: nx, y: ny, steps: clampInt(s.steps, 0, 1000000, 0) + 1,
+    hits: clampInt(s.hits, 0, 1000000, 0),
+    shardMask: Math.max(0, finiteInt(s.shardMask)), beaconMask: Math.max(0, finiteInt(s.beaconMask)),
+    keyMask: Math.max(0, finiteInt(s.keyMask)), openedMask: Math.max(0, finiteInt(s.openedMask)),
+    moteMask: Math.max(0, finiteInt(s.moteMask)), crackedMask: Math.max(0, finiteInt(s.crackedMask)),
     // Tide Anchor holds the beam; Prism turns it back one index instead.
-    a: action === 'prism' ? (s.a + 7) % 8
-      : action === 'anchor' || s.anchored ? s.a : (s.a + 1) % 8,
+    a: action === 'prism' ? normAngle(finiteInt(s.a) - 1)
+      : action === 'anchor' || s.anchored ? normAngle(s.a) : normAngle(finiteInt(s.a) + 1),
     anchored: action === 'anchor' ? true : false,
-    lanternTurns: action === 'lantern' ? 4 : Math.max(0, (s.lanternTurns || 0) - 1),
-    freezeTurns: action === 'bell' ? 3 : Math.max(0, (s.freezeTurns || 0) - 1),
+    lanternTurns: action === 'lantern' ? 4 : Math.max(0, clampInt(s.lanternTurns, 0, 99, 0) - 1),
+    freezeTurns: action === 'bell' ? 3 : Math.max(0, clampInt(s.freezeTurns, 0, 99, 0) - 1),
     // Whistle / Stillwater Bell: the beast misses its step this tick.
-    beastOffset: (s.beastOffset || 0) - (action === 'whistle' || frozen ? 1 : 0),
-    moverPhase: s.moverPhase || 0,
+    beastOffset: clampInt(s.beastOffset, -1000000, 1000000, 0) - (action === 'whistle' || frozen ? 1 : 0),
+    moverPhase: finiteInt(s.moverPhase) & 1,
     charges: light ? s.charges : { ...(s.charges || {}) },
-    explored: light ? s.explored : new Set(s.explored),
+    explored: light && s.explored instanceof Set ? s.explored : new Set(s.explored instanceof Set ? s.explored : []),
   };
   if (isTool) { if (light) ns.charges = { ...s.charges }; ns.charges[action]--; }
   const events = light ? [] : [{ type: isTool ? action : action === 'wait' ? 'wait' : 'move',
@@ -683,7 +768,7 @@ export function step(s, action, light = false) {
     visited.push([ns.x, ns.y]);
     const c = s.level.tiles[ns.y][ns.x];
     if (c === 'D') {
-      const i = s.level.doorIndex.get(ns.x + ',' + ns.y) ?? -1;
+      const i = s.level.doorIndex?.get(ns.x + ',' + ns.y) ?? -1;
       if (i >= 0 && !(ns.openedMask & (1 << i))) {
         ns.openedMask |= 1 << i;
         events.push({ type: 'door', x: ns.x, y: ns.y, i });
@@ -697,14 +782,14 @@ export function step(s, action, light = false) {
   const seenLandings = new Set([ns.x + ',' + ns.y]);
   for (let guard = 0; guard < 8; guard++) {
     const c = s.level.tiles[ns.y][ns.x];
-    if (CURRENT_DIRS[c]) {
+    if (Object.hasOwn(CURRENT_DIRS, c)) {
       const [cx, cy] = CURRENT_DIRS[c];
       const tx = ns.x + cx, ty = ns.y + cy;
       // The current carries only onto footing that is up right now.
       if (!walkable(s.level, tx, ty, s.a, { ...ns, x: ns.x, y: ns.y })) break;
       events.push({ type: 'current', from: [ns.x, ns.y], to: [tx, ty], dir: c });
       ns.x = tx; ns.y = ty; land();
-    } else if ((c === 'o' || c === 'O') && s.level.portals.length === 2) {
+    } else if ((c === 'o' || c === 'O') && s.level.portals?.length === 2) {
       const [a, b] = s.level.portals;
       const dest = (ns.x === a[0] && ns.y === a[1]) ? b : a;
       if (seenLandings.has(dest.join(','))) break;
@@ -712,22 +797,32 @@ export function step(s, action, light = false) {
       ns.x = dest[0]; ns.y = dest[1]; land();
     } else break;
     if (seenLandings.has(ns.x + ',' + ns.y) &&
-        !CURRENT_DIRS[s.level.tiles[ns.y][ns.x]]) break;
+        !Object.hasOwn(CURRENT_DIRS, s.level.tiles[ns.y][ns.x])) break;
     seenLandings.add(ns.x + ',' + ns.y);
   }
-  // Cracked piers fall after the keeper leaves them.
-  const prevTile = s.level.tiles[s.y][s.x];
-  if (prevTile === 'x' && (ns.x !== s.x || ns.y !== s.y)) {
-    const i = s.level.crackedIndex.get(s.x + ',' + s.y) ?? -1;
+  // Cracked piers fall after the keeper leaves them — including a
+  // current/portal chain that leaves and lands back on the same pier
+  // in one turn, and any cracked pier the chain merely passes through.
+  // Waiting or using a tool in place does not break it. The beast-catch
+  // teleport home (below) also counts as leaving, so it is folded in
+  // after the catch resolves.
+  const breakCrackedAt = (bx, by) => {
+    if (s.level.tiles[by]?.[bx] !== 'x') return;
+    const i = s.level.crackedIndex?.get(bx + ',' + by) ?? -1;
     if (i >= 0 && !(ns.crackedMask & (1 << i))) {
       ns.crackedMask |= 1 << i;
-      events.push({ type: 'cracked', x: s.x, y: s.y, i });
+      events.push({ type: 'cracked', x: bx, y: by, i });
     }
+  };
+  const pathTiles = [[s.x, s.y], ...visited];
+  for (let i = 0; i + 1 < pathTiles.length; i++) {
+    const [ax, ay] = pathTiles[i], [bx, by] = pathTiles[i + 1];
+    if (ax !== bx || ay !== by) breakCrackedAt(ax, ay);
   }
   // Drift stones slide unless frozen or the keeper stands on the landing
   // cell — then the stone waits, which is itself a timing tool.
   if ((s.level.movers || []).length && !frozen) {
-    const nextPhase = (s.moverPhase || 0) ^ 1;
+    const nextPhase = (finiteInt(s.moverPhase) & 1) ^ 1;
     const blocked = moverCells(s.level, nextPhase)
       .some(([mx, my]) => mx === ns.x && my === ns.y);
     if (!blocked) {
@@ -746,8 +841,10 @@ export function step(s, action, light = false) {
       (prev[0] === ns.x && prev[1] === ns.y && beast[0] === s.x && beast[1] === s.y);
     if (caught) {
       const cx = ns.x, cy = ns.y;
-      ns.x = s.level.start[0]; ns.y = s.level.start[1]; ns.hits = s.hits + 1;
+      ns.x = s.level.start[0]; ns.y = s.level.start[1]; ns.hits = clampInt(s.hits, 0, 1000000, 0) + 1;
       events.push({ type: 'caught', x: cx, y: cy });
+      // Teleporting home still leaves the pier he was caught on.
+      if (cx !== ns.x || cy !== ns.y) breakCrackedAt(cx, cy);
     }
   }
   if (!light) markExplored(ns);
@@ -760,17 +857,19 @@ export function step(s, action, light = false) {
 }
 
 export function starBreakdown(s, optimal) {
+  if (!validState(s)) return { stars: 0, routeStar: false, beaconStar: false, lit: 0, total: 0, allowance: 0, motes: 0, motesTotal: 0, collector: false, label: '' };
   const lit = s.level.beacons.filter((_, i) => s.beaconMask & (1 << i)).length;
   const total = s.level.beacons.length;
+  optimal = Number.isFinite(optimal) && optimal > 0 ? Math.trunc(optimal) : null;
   const allowance = optimal ? Math.max(4, Math.round(optimal * 0.25)) : 0;
-  const routeStar = !!(optimal && s.steps <= optimal + allowance);
-  const beaconStar = lit === total && s.hits === 0;
+  const routeStar = !!(optimal && clampInt(s.steps, 0, 1000000, 0) <= optimal + allowance);
+  const beaconStar = lit === total && clampInt(s.hits, 0, 1000000, 0) === 0;
   const reasons = [];
-  if (!routeStar) reasons.push(`ROUTE ${s.steps} vs ${optimal ?? '?'} OPTIMAL \u2192 \u22121\u2605`);
-  else if (lit < total || s.hits > 0)
-    reasons.push(`ROUTE ${s.steps}/${optimal} \u00b7 ROUTE STAR KEPT`);
+  if (!routeStar) reasons.push(`ROUTE ${clampInt(s.steps, 0, 1000000, 0)} vs ${optimal ?? '?'} OPTIMAL \u2192 \u22121\u2605`);
+  else if (lit < total || clampInt(s.hits, 0, 1000000, 0) > 0)
+    reasons.push(`ROUTE ${clampInt(s.steps, 0, 1000000, 0)}/${optimal} \u00b7 ROUTE STAR KEPT`);
   if (lit < total) reasons.push(`BEACONS ${lit}/${total} \u00b7 3RD STAR NEEDS ALL ${total} \u2192 \u22121\u2605`);
-  else if (s.hits > 0) reasons.push(`CAUGHT ${s.hits}x \u2192 \u22121\u2605`);
+  else if (clampInt(s.hits, 0, 1000000, 0) > 0) reasons.push(`CAUGHT ${clampInt(s.hits, 0, 1000000, 0)}x \u2192 \u22121\u2605`);
   const motesTotal = (s.level.motes || []).length;
   const motes = motesTotal
     ? [...Array(motesTotal)].filter((_, i) => s.moteMask & (1 << i)).length : 0;
@@ -793,12 +892,14 @@ export function starsFor(s, optimal) {
 // the clock only adds pressure: the final 10% is the urgent window, and at
 // zero the fog closes in (a soft fail — retry keeps all progress).
 export function parTimeFor(optimal, level = null) {
-  if (!optimal || optimal <= 0) return level?.trial ? 75 : 120;
+  if (!Number.isFinite(optimal) || optimal <= 0) return level?.trial ? 75 : 120;
   if (level?.trial) return Math.min(180, Math.max(45, Math.round(optimal * 2.4)));
   return Math.min(300, Math.max(90, Math.round(optimal * 5)));
 }
 
 export function timeState(elapsed, par) {
+  par = Number.isFinite(par) && par > 0 ? par : 120;
+  elapsed = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
   const remaining = Math.max(0, par - elapsed);
   const fraction = par > 0 ? remaining / par : 0;
   return {
@@ -812,8 +913,217 @@ export function timeState(elapsed, par) {
 // State: position × beam angle × shard mask × beast phase. Returns the
 // optimal step count and, when asked, the full action list from `from`.
 
+// Static (beam-blind) distance to the door through every shard, by
+// reverse BFS over (tile, shardMask). Edges mirror one real action's
+// possible landings: a step onto a current/portal chain (each chain
+// landing is an edge, with the shards collected along the way), and a
+// beast catch sending the keeper home from any patrol tile. Timing,
+// locks and stones are ignored, so distances only underestimate.
+function staticHeuristic(level) {
+  let cached = staticHeuristicCache.get(level);
+  if (!cached) {
+    const { w, h } = level;
+    const passable = (x, y) => x >= 0 && y >= 0 && x < w && y < h
+      && !'#~Ll'.includes(level.tiles[y][x]);
+    const shardBit = new Map(level.shards.map(([x, y], i) => [y * w + x, 1 << i]));
+    const beastTiles = new Set((level.beast?.path || []).map(([x, y]) => y * w + x));
+    const startPos = level.start[1] * w + level.start[0];
+    // Reverse adjacency: rev[q] = [[p, collectedBits], ...]
+    const rev = Array.from({ length: w * h }, () => []);
+    const addEdge = (p, q, bits) => rev[q].push([p, bits]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!passable(x, y)) continue;
+      const p = y * w + x;
+      if (beastTiles.has(p)) addEdge(p, startPos, 0); // wait here, get caught home
+      // Waiting ON a current/moon gate still chains: the wait action
+      // lands, collects, then the current carries / gate teleports.
+      // Missing these edges overestimated portal harbours (117/120).
+      if (Object.hasOwn(CURRENT_DIRS, level.tiles[y][x])
+        || level.tiles[y][x] === 'o' || level.tiles[y][x] === 'O') {
+        let cx = x, cy = y, bits = shardBit.get(p) || 0;
+        const seenChain = new Set([p]);
+        for (let guard = 0; guard < 9; guard++) {
+          const c = level.tiles[cy][cx];
+          let nx = null, ny = null;
+          if (Object.hasOwn(CURRENT_DIRS, c)) {
+            [nx, ny] = [cx + CURRENT_DIRS[c][0], cy + CURRENT_DIRS[c][1]];
+            if (!passable(nx, ny)) break;
+          } else if ((c === 'o' || c === 'O') && level.portals?.length === 2) {
+            const [pa, pb] = level.portals;
+            [nx, ny] = (cx === pa[0] && cy === pa[1]) ? pb : pa;
+            if (seenChain.has(ny * w + nx)) break;
+          } else break;
+          cx = nx; cy = ny;
+          const q = cy * w + cx;
+          bits |= shardBit.get(q) || 0;
+          addEdge(p, q, bits);
+          if (beastTiles.has(q)) addEdge(p, startPos, bits);
+          seenChain.add(q);
+        }
+      }
+      for (const [dx, dy] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+        let cx = x + dx, cy = y + dy;
+        if (!passable(cx, cy)) continue;
+        // Follow the current/portal chain, edge to every landing.
+        let bits = 0;
+        const seenChain = new Set();
+        for (let guard = 0; guard < 9; guard++) {
+          const q = cy * w + cx;
+          bits |= shardBit.get(q) || 0;
+          addEdge(p, q, bits);
+          if (beastTiles.has(q)) addEdge(p, startPos, bits); // caught on landing
+          const c = level.tiles[cy][cx];
+          let nx = null, ny = null;
+          if (Object.hasOwn(CURRENT_DIRS, c)) {
+            [nx, ny] = [cx + CURRENT_DIRS[c][0], cy + CURRENT_DIRS[c][1]];
+            if (!passable(nx, ny)) break;
+          } else if ((c === 'o' || c === 'O') && level.portals?.length === 2) {
+            const [a, b] = level.portals;
+            [nx, ny] = (cx === a[0] && cy === a[1]) ? b : a;
+            if (seenChain.has(ny * w + nx)) break;
+          } else break;
+          seenChain.add(q);
+          cx = nx; cy = ny;
+        }
+      }
+    }
+    const full = (1 << level.shards.length) - 1;
+    const dist = new Int32Array(w * h * 16).fill(-1);
+    const queue = [level.exit[1] * w + level.exit[0], full];
+    dist[queue[0] * 16 + full] = 0;
+    for (let head = 0; head < queue.length; head += 2) {
+      const q = queue[head], mask = queue[head + 1];
+      const d = dist[q * 16 + mask];
+      for (const [p, bits] of rev[q]) {
+        if (bits & ~mask) continue; // landing would collect a shard mask lacks
+        // Predecessor mask: mask with any subset of `bits` not yet held.
+        for (let sub = bits; ; sub = (sub - 1) & bits) {
+          const m = mask & ~sub;
+          if (dist[p * 16 + m] < 0) {
+            dist[p * 16 + m] = d + 1;
+            queue.push(p, m);
+          }
+          if (sub === 0) break;
+        }
+      }
+    }
+    // Angled variant: (tile, shardMask, beamAngle) with plank/gate
+    // passability at the angle the action starts on, so waiting for
+    // the beam is priced in. Still admissible — locks, stones, beast
+    // timing and cracked piers are ignored — but NOT under Tide Anchor
+    // (beam holds) or Fog Lantern (unlit planks stay up), where the
+    // beam-blind distance above is the honest fallback.
+    const passableAt = (x, y, a) => {
+      if (!passable(x, y)) return false;
+      const c = level.tiles[y][x];
+      if (c === 'p' || c === 'f') return isLit(level, x, y, a);
+      if (c === 'g') return a % 2 === 0;
+      if (c === 'G') return a % 2 === 1;
+      return true;
+    };
+    const revA = Array.from({ length: w * h * 8 }, () => []);
+    const addEdgeA = (p, q, bits, a) => revA[q * 8 + ((a + 1) % 8)].push([p, bits]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (!passable(x, y)) continue;
+      const p = y * w + x;
+      for (let a = 0; a < 8; a++) {
+        addEdgeA(p, p, shardBit.get(p) || 0, a); // wait: beam turns, keeper stays
+        if (beastTiles.has(p)) addEdgeA(p, startPos, 0, a);
+        // Wait-on-current/portal chain (see beam-blind build above).
+        if (Object.hasOwn(CURRENT_DIRS, level.tiles[y][x])
+          || level.tiles[y][x] === 'o' || level.tiles[y][x] === 'O') {
+          let cx = x, cy = y, bits = shardBit.get(p) || 0;
+          const seenChain = new Set([p]);
+          for (let guard = 0; guard < 9; guard++) {
+            const c = level.tiles[cy][cx];
+            let nx = null, ny = null;
+            if (Object.hasOwn(CURRENT_DIRS, c)) {
+              [nx, ny] = [cx + CURRENT_DIRS[c][0], cy + CURRENT_DIRS[c][1]];
+              if (!passableAt(nx, ny, a)) break;
+            } else if ((c === 'o' || c === 'O') && level.portals?.length === 2) {
+              const [pa, pb] = level.portals;
+              [nx, ny] = (cx === pa[0] && cy === pa[1]) ? pb : pa;
+              if (seenChain.has(ny * w + nx)) break;
+            } else break;
+            cx = nx; cy = ny;
+            const q = cy * w + cx;
+            bits |= shardBit.get(q) || 0;
+            addEdgeA(p, q, bits, a);
+            if (beastTiles.has(q)) addEdgeA(p, startPos, bits, a);
+            seenChain.add(q);
+          }
+        }
+        for (const [dx, dy] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+          let cx = x + dx, cy = y + dy;
+          if (!passableAt(cx, cy, a)) continue;
+          let bits = 0;
+          const seenChain = new Set();
+          for (let guard = 0; guard < 9; guard++) {
+            const q = cy * w + cx;
+            bits |= shardBit.get(q) || 0;
+            addEdgeA(p, q, bits, a);
+            if (beastTiles.has(q)) addEdgeA(p, startPos, bits, a);
+            const c = level.tiles[cy][cx];
+            let nx = null, ny = null;
+            if (Object.hasOwn(CURRENT_DIRS, c)) {
+              [nx, ny] = [cx + CURRENT_DIRS[c][0], cy + CURRENT_DIRS[c][1]];
+              if (!passableAt(nx, ny, a)) break;
+            } else if ((c === 'o' || c === 'O') && level.portals?.length === 2) {
+              const [pa, pb] = level.portals;
+              [nx, ny] = (cx === pa[0] && cy === pa[1]) ? pb : pa;
+              if (seenChain.has(ny * w + nx)) break;
+            } else break;
+            seenChain.add(q);
+            cx = nx; cy = ny;
+          }
+        }
+      }
+    }
+    const distA = new Int32Array(w * h * 16 * 8).fill(-1);
+    const exitPos = level.exit[1] * w + level.exit[0];
+    const queueA = [];
+    for (let a = 0; a < 8; a++) {
+      distA[(exitPos * 16 + full) * 8 + a] = 0;
+      queueA.push(exitPos, full, a);
+    }
+    for (let head = 0; head < queueA.length; head += 3) {
+      const q = queueA[head], mask = queueA[head + 1], na = queueA[head + 2];
+      const d = distA[(q * 16 + mask) * 8 + na];
+      const a = (na + 7) % 8;
+      for (const [p, bits] of revA[q * 8 + na]) {
+        if (bits & ~mask) continue;
+        for (let sub = bits; ; sub = (sub - 1) & bits) {
+          const m = mask & ~sub;
+          const idx = (p * 16 + m) * 8 + a;
+          if (distA[idx] < 0) {
+            distA[idx] = d + 1;
+            queueA.push(p, m, a);
+          }
+          if (sub === 0) break;
+        }
+      }
+    }
+    cached = { dist, distA };
+    staticHeuristicCache.set(level, cached);
+  }
+  const { dist, distA } = cached;
+  return (s) => {
+    const pos = s.y * level.w + s.x, mask = s.shardMask & 15;
+    if (!s.anchored && !(s.lanternTurns > 0)) {
+      const d = distA[(pos * 16 + mask) * 8 + normAngle(s.a)];
+      if (d > 0) return d;
+      if (d === 0) return 0;
+    }
+    const d = dist[pos * 16 + mask];
+    return d > 0 ? d : 0;
+  };
+}
+
 export function solve(level, from = null, opts = {}) {
+  if (!validLevel(level)) return null;
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) opts = {};
   const start = from || newGame(level);
+  if (!validState(start) || start.level !== level) return null;
   if (start.won) return { steps: 0, actions: [] };
   const cycle = beastCycle(level);
   const key = (s) => {
@@ -828,34 +1138,27 @@ export function solve(level, from = null, opts = {}) {
   if (!solveCache) solveCache = new WeakMap();
   let cache = solveCache.get(level);
   if (!cache) { cache = new Map(); solveCache.set(level, cache); }
-  const startKey = key(start) * 2 + (opts.requireMotes ? 1 : 0);
+  // Cache key doubles the state key to carry requireMotes, but the
+  // search itself must key the start node by its raw state key: a
+  // successor whose raw key equals 2*key(start) (the encoding is
+  // near-linear, so this really happens) would otherwise collide
+  // with the start node in seen/bestDepth and be pruned at depth 0,
+  // silently returning a route one step over optimal.
+  const startStateKey = key(start);
+  const startKey = startStateKey * 2 + (opts.requireMotes ? 1 : 0);
   if (cache.has(startKey)) return cache.get(startKey);
-  // A* over the full rule state. The heuristic is the Manhattan route
-  // through every uncollected shard to the door — admissible only when
-  // nothing can move the keeper more than one tile per action, so it is
-  // disabled on portal/current/beast harbours (plain Dijkstra there).
-  const flat = level.tiles.flat().join('');
-  const canShortcut = !!level.beast || level.portals.length > 0 || /[><^v]/.test(flat);
-  const hCache = new Map();
-  const heuristic = (s) => {
-    if (canShortcut) return 0;
-    const hk = (s.y * level.w + s.x) * 16 + s.shardMask;
-    if (hCache.has(hk)) return hCache.get(hk);
-    const targets = level.shards.filter((_, i) => !(s.shardMask & (1 << i)));
-    const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
-    let best = Infinity;
-    const permute = (rest, at, acc) => {
-      if (!rest.length) { best = Math.min(best, acc + dist(at, level.exit)); return; }
-      rest.forEach((t, i) => permute(rest.filter((_, j) => j !== i), t, acc + dist(at, t)));
-    };
-    permute(targets, [s.x, s.y], 0);
-    hCache.set(hk, best);
-    return best;
-  };
-  const seen = new Map([[startKey, null]]);
-  const bestDepth = new Map([[startKey, 0]]);
+  // A* over the full rule state. The heuristic is a static BFS distance
+  // (position x shard mask) that ignores beam timing, gates, doors and
+  // drift stones — every real action maps to one static edge, including
+  // current/portal chains and a beast catch teleporting home — so it
+  // never overestimates, yet stays informative on shortcut harbours
+  // where plain Manhattan would be inadmissible and Dijkstra froze the
+  // HUD for ~1s per step on late levels (decisionStats solves 6x).
+  const heuristic = staticHeuristic(level);
+  const seen = new Map([[startStateKey, null]]);
+  const bestDepth = new Map([[startStateKey, 0]]);
   // Binary heap of [f, depth, state, key].
-  const heap = [[heuristic(start), 0, start, startKey]];
+  const heap = [[heuristic(start), 0, start, startStateKey]];
   const push = (node) => {
     heap.push(node);
     let i = heap.length - 1;
@@ -881,11 +1184,22 @@ export function solve(level, from = null, opts = {}) {
     }
     return top;
   };
-  let result = null, expansions = 0;
+  let result = null, expansions = 0, truncated = false;
   while (heap.length) {
     const [, depth, s, sk] = pop(); expansions++;
     if (depth > (bestDepth.get(sk) ?? Infinity)) continue;
-    if (depth > 400 || (opts.maxExpansions && expansions > opts.maxExpansions)) break;
+    if (depth > 400 || (Number.isFinite(opts.maxExpansions) && opts.maxExpansions > 0 && expansions > opts.maxExpansions)) { truncated = true; break; }
+    // Goal test on POP, not on generation: with a nonzero heuristic a
+    // generated win can be beaten by a heap node with smaller f, and
+    // returning it early silently gave routes over optimal (levels
+    // 117/120 once the static heuristic replaced Dijkstra).
+    if (s.won && (!opts.requireMotes || motesDone(s))) {
+      const actions = [];
+      let cur = sk;
+      while (seen.get(cur)) { actions.unshift(seen.get(cur).action); cur = seen.get(cur).prev; }
+      result = { steps: depth, actions, expansions };
+      break;
+    }
     for (const action of ACTION_NAMES) {
       const r = step(s, action, true);
       if (!r) continue;
@@ -893,24 +1207,17 @@ export function solve(level, from = null, opts = {}) {
       if ((bestDepth.get(k) ?? Infinity) <= depth + 1) continue;
       bestDepth.set(k, depth + 1);
       seen.set(k, { prev: sk, action });
-      if (r.state.won && (!opts.requireMotes || motesDone(r.state))) {
-        const actions = [];
-        let cur = k;
-        while (seen.get(cur)) { actions.unshift(seen.get(cur).action); cur = seen.get(cur).prev; }
-        result = { steps: depth + 1, actions, expansions };
-        heap.length = 0;
-        break;
-      }
       push([depth + 1 + heuristic(r.state), depth + 1, r.state, k]);
     }
   }
   if (cache.size > 4000) cache.clear();
-  cache.set(startKey, result);
+  if (!truncated) cache.set(startKey, result); // a capped search must not poison later full solves
   return result;
 }
 
 // Next best action from a live state (the Hint button), or null.
 export function hint(s) {
+  if (!validState(s)) return null;
   const r = solve(s.level, s);
   return r && r.actions.length ? r.actions[0] : null;
 }
@@ -920,7 +1227,11 @@ export function hint(s) {
 // for a real, replayable route that has every shard in hand, at least
 // `minBeacons` beacons lit, and stops short of winning near the door.
 // Returns the action list, or null when no such route exists.
-export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
+export function planRoute(level, options = {}) {
+  if (!validLevel(level)) return null;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const minBeacons = clampInt(options.minBeacons, 0, 99, 1);
+  const maxExtra = clampInt(options.maxExtra, 0, 64, 16);
   const optimal = solve(level)?.steps ?? 40;
   const cycle = beastCycle(level);
   const start = newGame(level);
@@ -934,7 +1245,7 @@ export function planRoute(level, { minBeacons = 1, maxExtra = 16 } = {}) {
   const seen = new Map([[key(start), null]]);
   let frontier = [start];
   let best = null;
-  const countBits = (n) => { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; };
+  const countBits = maskBits;
   for (let depth = 0; frontier.length && depth <= optimal + maxExtra; depth++) {
     const next = [];
     for (const s of frontier) {
@@ -1009,8 +1320,18 @@ export const RELICS = [
   { id: 'dawn-watch', name: 'Dawn Watch', icon: '☀', need: { stars: 372 }, effect: '+30% score, +15% clock', mods: { scoreMult: 0.30, parMult: 0.15 } },
 ];
 export function unlockedRelics(progress = {}) {
-  const stars = Object.values(progress.stars || {}).reduce((a, b) => a + (b || 0), 0);
-  const cleared = Object.values(progress.stars || {}).filter((v) => v > 0).length;
+  if (!progress || typeof progress !== 'object') progress = {}; // corrupt save must not crash the atlas
+  // Only real campaign slots count, clamped to 0-3: a corrupt save with
+  // {x: 372} or {0: 99} must not unlock the whole relic shelf.
+  const raw = (progress.stars && typeof progress.stars === 'object' && !Array.isArray(progress.stars))
+    ? progress.stars : {};
+  let stars = 0, cleared = 0;
+  for (let i = 0; i < PARSED_LEVELS.length; i++) {
+    const n = Number(raw[i]);
+    if (!Number.isFinite(n)) continue;
+    const v = Math.max(0, Math.min(3, Math.trunc(n)));
+    stars += v; if (v > 0) cleared++;
+  }
   return RELICS.filter((r) =>
     (r.need.stars === undefined || stars >= r.need.stars) &&
     (r.need.cleared === undefined || cleared >= r.need.cleared));
@@ -1033,19 +1354,24 @@ export const CONTENT_STATS = {
 };
 // Live score: shards and beacons pay, efficiency pays, catches cost.
 export function scoreFor(s, optimal = null, elapsed = 0) {
+  if (!validState(s)) return 0;
   const shards = s.level.shards.filter((_, i) => s.shardMask & (1 << i)).length;
   const beacons = s.level.beacons.filter((_, i) => s.beaconMask & (1 << i)).length;
   const motes = (s.level.motes || []).filter((_, i) => s.moteMask & (1 << i)).length;
   const moteBonus = motes * 75 + (motes && motes === (s.level.motes || []).length ? 300 : 0);
-  const eff = optimal ? Math.max(0, optimal * 20 - Math.max(0, s.steps - optimal) * 15) : 0;
+  const steps = clampInt(s.steps, 0, 1000000, 0), hits = clampInt(s.hits, 0, 1000000, 0);
+  const eff = Number.isFinite(optimal) && optimal > 0 ? Math.max(0, optimal * 20 - Math.max(0, steps - optimal) * 15) : 0;
+  elapsed = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
   const raw = shards * 250 + beacons * 150 + moteBonus + eff + (s.won ? 500 : 0)
-    - s.hits * 200 - Math.floor(elapsed) * 2;
-  return Math.max(0, Math.round(raw * (s.scoreMult || 1)));
+    - hits * 200 - Math.floor(elapsed) * 2;
+  const mult = Number.isFinite(s.scoreMult) && s.scoreMult > 0 ? Math.min(10, s.scoreMult) : 1;
+  return Math.max(0, Math.round(raw * mult));
 }
 // Dead-end odds at this junction: share of legal moves whose optimal
 // remaining route grows by 3+ steps (a wrong turn with a real price).
 export function deadEndRisk(s, remaining = null) {
-  const base = remaining ?? solve(s.level, s)?.steps ?? null;
+  if (!validState(s)) return { pct: 0, wrongCost: 0, legal: 0 };
+  const base = Number.isFinite(remaining) && remaining >= 0 ? remaining : solve(s.level, s)?.steps ?? null;
   if (base === null) return { pct: 0, wrongCost: 0, legal: 0 };
   let legal = 0, bad = 0, wrongCost = 0;
   for (const action of ['N', 'S', 'E', 'W']) {
@@ -1063,6 +1389,8 @@ export function deadEndRisk(s, remaining = null) {
 // Optimal route from a live state as board positions (keeper first),
 // replayed through the real rules so teleports (beast catches) show true.
 export function chalkRoute(s, maxSteps = 8) {
+  if (!validState(s)) return null;
+  maxSteps = Number.isFinite(maxSteps) ? Math.max(0, Math.trunc(maxSteps)) : 8;
   const r = solve(s.level, s);
   if (!r) return null;
   const points = [[s.x, s.y]];
@@ -1080,6 +1408,8 @@ export function chalkRoute(s, maxSteps = 8) {
 // really is, what waiting costs, how much star budget is left, and
 // where the beast steps next. The HUD prints these as big figures.
 export function decisionStats(s, optimal = null) {
+  if (!validState(s)) return null;
+  optimal = Number.isFinite(optimal) && optimal > 0 ? Math.trunc(optimal) : null;
   const route = solve(s.level, s);
   const remaining = route ? route.steps : null;
   const waited = step(s, 'wait', true);
@@ -1089,32 +1419,45 @@ export function decisionStats(s, optimal = null) {
     ? optimal + Math.max(4, Math.round(optimal * 0.25)) - s.steps
     : null;
   const beast = beastAtState(s);
-  const beastNext = beastAt(s.level, s.steps + (s.beastOffset || 0) + 1);
+  // Stillwater freeze: the beast does not step on the next tick, so the
+  // forecast must not promise a landing tile it will never reach.
+  const beastNext = clampInt(s.freezeTurns, 0, 99, 0) > 0 ? beast
+    : beastAt(s.level, finiteInt(s.steps) + finiteInt(s.beastOffset) + 1);
+  // Waiting is not always standing still: a current carries the keeper
+  // and a moon gate teleports him, so the wait forecast must measure
+  // from where the wait actually lands him (and a catch is a catch,
+  // even when the beast steps onto the tile he was carried away from
+  // or the tile he was carried onto).
+  const waitCaught = !!waited && waited.events.some((e) => e.type === 'caught');
+  const waitPos = waited ? [waited.state.x, waited.state.y] : [s.x, s.y];
+  // Tide Anchor: the next action holds the beam, so gates keep their
+  // current colour instead of flipping.
+  const beamNext = s.anchored ? normAngle(s.a) : normAngle(finiteInt(s.a) + 1);
   return {
     remaining,
     nextAction: route && route.actions.length ? route.actions[0] : null,
     waitCost,
     starBudget,
-    gatesNext: (s.a + 1) % 2 === 0 ? 'teal' : 'amber',
+    gatesNext: beamNext % 2 === 0 ? 'teal' : 'amber',
     beast,
     beastNext,
     beastDist: beast ? Math.abs(beast[0] - s.x) + Math.abs(beast[1] - s.y) : null,
-    overBest: optimal ? s.steps - optimal : null,
-    beamNext: (s.a + 1) % 8,
-    gateOpensIn: 1, // parity flips every step: the shut colour opens next turn
-    beastMovesHere: beastNext ? (beastNext[0] === s.x && beastNext[1] === s.y) : false,
+    overBest: optimal ? clampInt(s.steps, 0, 1000000, 0) - optimal : null,
+    beamNext,
+    gateOpensIn: s.anchored ? 2 : 1, // anchored: parity flips one action later
+    beastMovesHere: waitCaught,
     // Forecast line: what the NEXT turn changes, in plain figures.
-    routeTotal: remaining === null ? null : s.steps + remaining,
+    routeTotal: remaining === null ? null : clampInt(s.steps, 0, 1000000, 0) + remaining,
     gatesPresent: s.level.tiles.some((row) => row.some((c) => c === 'g' || c === 'G')),
     beastAfterWaitDist: beastNext
-      ? Math.abs(beastNext[0] - s.x) + Math.abs(beastNext[1] - s.y) : null,
+      ? Math.abs(beastNext[0] - waitPos[0]) + Math.abs(beastNext[1] - waitPos[1]) : null,
     shardsLeft: s.level.shards.length - [...Array(s.level.shards.length)]
       .filter((_, i) => s.shardMask & (1 << i)).length,
     score: scoreFor(s, optimal),
     deadEnd: deadEndRisk(s, remaining),
     charges: { ...(s.charges || {}) },
-    anchored: !!s.anchored, lanternTurns: s.lanternTurns || 0,
-    freezeTurns: s.freezeTurns || 0,
+    anchored: !!s.anchored, lanternTurns: clampInt(s.lanternTurns, 0, 99, 0),
+    freezeTurns: clampInt(s.freezeTurns, 0, 99, 0),
     keysHeld: keysHeld(s),
     keysTotal: (s.level.keys || []).length,
     doorsOpen: [...Array((s.level.doors || []).length)]
@@ -1123,7 +1466,7 @@ export function decisionStats(s, optimal = null) {
     motes: [...Array((s.level.motes || []).length)]
       .filter((_, i) => s.moteMask & (1 << i)).length,
     motesTotal: (s.level.motes || []).length,
-    moverPhase: s.moverPhase || 0,
+    moverPhase: finiteInt(s.moverPhase) & 1,
     trial: !!s.level.trial,
   };
 }
@@ -1142,7 +1485,23 @@ export function rng(seed) {
 }
 
 export function genCandidate(rand, opts = {}) {
-  const w = opts.w || 13, h = opts.h || 10;
+  // Corrupt generator input fails safe: a non-function rand, NaN sizes
+  // or billion-count options must not throw or hang the harbour forge.
+  if (typeof rand !== 'function') rand = rng(1);
+  const rawRand = rand;
+  rand = () => { const v = rawRand(); return Number.isFinite(v) ? Math.max(0, Math.min(0.999999, v)) : 0.5; };
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) opts = {};
+  const count = (v, dflt, hi) => clampInt(v ?? dflt, 0, hi, dflt);
+  opts = { ...opts,
+    fog: Math.max(0, Math.min(1, Number.isFinite(opts.fog) ? opts.fog : 0.10)),
+    gates: Math.max(0, Math.min(1, Number.isFinite(opts.gates) ? opts.gates : 0.06)),
+    shards: opts.shards == null ? undefined : count(opts.shards, 2, 6),
+    beacons: count(opts.beacons, 2, 6),
+    currents: count(opts.currents, 0, 8),
+    cracked: count(opts.cracked, 0, 8),
+    movers: count(opts.movers, 0, 4),
+    motes: count(opts.motes, 0, 10) };
+  const w = clampInt(opts.w, 9, 24, 13), h = clampInt(opts.h, 8, 18, 10);
   const g = Array.from({ length: h }, () => Array(w).fill('#')); // rock maze, corridors carved below
   // Carve a winding pier spine from west to east with a biased random walk.
   let x = 0, y = 2 + Math.floor(rand() * (h - 4));
@@ -1343,6 +1702,10 @@ export function genCandidate(rand, opts = {}) {
 // Generate a harbour for `seed`, verified solvable by the same BFS the
 // hint button uses, with an optimal length worth playing.
 export function generateEndless(seed) {
+  if (!Number.isFinite(seed)) seed = 2026; // ?seed=abc must not name a harbour #NaN
+  // Clamp to the seed input's range: a huge ?seed= loses integer
+  // precision, flips every mechanism on at once and the solver hangs.
+  seed = Math.min(999999999, Math.max(1, Math.trunc(seed)));
   for (let attempt = 0; attempt < 200; attempt++) {
     const rand = rng((seed * 2654435761 + attempt * 40503) >>> 0);
     const def = genCandidate(rand, {

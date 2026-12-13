@@ -7,8 +7,9 @@
 // phase advances with distance actually travelled, which keeps legs, body
 // bob, lantern swing and footfall sounds locked to the ground.
 
-export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-export const lerp = (a, b, t) => a + (b - a) * t;
+const finite = (v, fallback = 0) => Number.isFinite(v) ? v : fallback;
+export const clamp = (v, lo, hi) => Math.max(finite(lo), Math.min(finite(hi), finite(v, finite(lo))));
+export const lerp = (a, b, t) => finite(a) + (finite(b) - finite(a)) * finite(t);
 
 // One full gait cycle (both feet) covers roughly one harbour tile.
 export const STRIDE_LENGTH = 0.94;
@@ -16,7 +17,12 @@ export const STRIDE_LENGTH = 0.94;
 // quarters of the way through the cycle.
 export const FOOTFALL_PHASES = [0.25, 0.75];
 
-export function createMotion(x, y, { omega = 14, zeta = 0.98, face = 1 } = {}) {
+export function createMotion(x, y, options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const omega = clamp(options.omega ?? 14, 0.1, 80);
+  const zeta = clamp(options.zeta ?? 0.98, 0.05, 4);
+  const face = finite(options.face, 1) < 0 ? -1 : 1;
+  x = finite(x); y = finite(y);
   return {
     x, y, vx: 0, vy: 0, tx: x, ty: y,
     omega, zeta,
@@ -27,20 +33,26 @@ export function createMotion(x, y, { omega = 14, zeta = 0.98, face = 1 } = {}) {
   };
 }
 
-export function retargetMotion(motion, x, y, { face = null, omega = null } = {}) {
-  motion.tx = x;
-  motion.ty = y;
-  if (omega !== null) motion.omega = omega;
+export function retargetMotion(motion, x, y, options = {}) {
+  if (!motion || typeof motion !== 'object') return motion;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const { face = null, omega = null } = options;
+  motion.tx = finite(x, finite(motion.tx));
+  motion.ty = finite(y, finite(motion.ty));
+  if (omega !== null) motion.omega = clamp(omega, 0.1, 80);
   if (face !== null && face !== 0) motion.faceTarget = face > 0 ? 1 : -1;
-  const dist = Math.hypot(x - motion.x, y - motion.y);
+  const dist = Math.hypot(motion.tx - finite(motion.x), motion.ty - finite(motion.y));
   motion.moving = dist > 0.004 || Math.hypot(motion.vx, motion.vy) > 0.04;
   motion.settled = !motion.moving;
   return motion;
 }
 
-export function snapMotion(motion, x, y, { face = null } = {}) {
-  motion.x = motion.tx = x;
-  motion.y = motion.ty = y;
+export function snapMotion(motion, x, y, options = {}) {
+  if (!motion || typeof motion !== 'object') return motion;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const { face = null } = options;
+  motion.x = motion.tx = finite(x, finite(motion.x));
+  motion.y = motion.ty = finite(y, finite(motion.y));
   motion.vx = motion.vy = 0;
   motion.accelX = motion.accelY = 0;
   motion.moving = false;
@@ -53,14 +65,23 @@ export function snapMotion(motion, x, y, { face = null } = {}) {
 }
 
 export function motionSpeed(motion) {
-  return Math.hypot(motion.vx, motion.vy);
+  if (!motion || typeof motion !== 'object') return 0;
+  return Math.hypot(finite(motion.vx), finite(motion.vy));
 }
 
 // Advance the spring. Returns footfall / landing events for sound and
 // ground feedback. Sub-stepped so a long frame cannot destabilise it.
-export function advanceMotion(motion, dt, { reduce = false } = {}) {
+export function advanceMotion(motion, dt, options = {}) {
   const events = [];
-  if (!(dt > 0)) return events;
+  if (!motion || typeof motion !== 'object' || !Number.isFinite(dt) || dt <= 0) return events;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const reduce = !!options.reduce;
+  dt = Math.min(dt, 0.25); // a suspended tab must not create millions of substeps
+  for (const k of ['x', 'y', 'vx', 'vy', 'tx', 'ty', 'phase', 'distance', 'face', 'faceTarget', 'faceVel']) {
+    motion[k] = finite(motion[k], k === 'face' || k === 'faceTarget' ? 1 : 0);
+  }
+  motion.omega = clamp(motion.omega ?? 14, 0.1, 80);
+  motion.zeta = clamp(motion.zeta ?? 0.98, 0.05, 4);
   const wasSettled = motion.settled;
   const steps = Math.max(1, Math.ceil(dt / (1 / 240)));
   const h = dt / steps;
@@ -125,9 +146,10 @@ export function advanceMotion(motion, dt, { reduce = false } = {}) {
 // stopping blend instead of popping. Secondary parts (lantern, hat, coat,
 // scarf) sample the cycle with a phase lag, the way loose gear trails a
 // walking body.
-export function keeperPose({
-  phase = 0, amp = 0, time = 0, reduce = false, face = 1, leanAccel = 0,
-} = {}) {
+export function keeperPose(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const phase = finite(options.phase), amp = finite(options.amp), time = finite(options.time);
+  const reduce = !!options.reduce, face = finite(options.face, 1), leanAccel = finite(options.leanAccel);
   const a = clamp(amp, 0, 1) * (reduce ? 0.28 : 1);
   const th = phase * Math.PI * 2;
   const sin = Math.sin(th), cos = Math.cos(th);
@@ -174,16 +196,24 @@ export function keeperPose({
 
 // A tiny spring for plank dip / squash feedback.
 export function createSpring(value = 0) {
-  return { value, vel: 0 };
+  return { value: finite(value), vel: 0 };
 }
 
 export function impulseSpring(spring, amount) {
-  spring.vel += amount;
+  if (!spring || typeof spring !== 'object') return spring;
+  spring.value = finite(spring.value);
+  spring.vel = clamp(finite(spring.vel) + finite(amount), -100, 100);
   return spring;
 }
 
-export function advanceSpring(spring, dt, { omega = 17, zeta = 0.42 } = {}) {
-  if (!(dt > 0)) return spring;
+export function advanceSpring(spring, dt, options = {}) {
+  if (!spring || typeof spring !== 'object' || !Number.isFinite(dt) || dt <= 0) return spring;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) options = {};
+  const omega = clamp(options.omega ?? 17, 0.1, 80);
+  const zeta = clamp(options.zeta ?? 0.42, 0.01, 4);
+  dt = Math.min(dt, 0.25);
+  spring.value = finite(spring.value);
+  spring.vel = finite(spring.vel);
   const steps = Math.max(1, Math.ceil(dt / (1 / 240)));
   const h = dt / steps;
   for (let i = 0; i < steps; i++) {

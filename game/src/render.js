@@ -5,7 +5,37 @@
 import { isLit, beastAt, CURRENT_DIRS, moverCells, keysHeld } from './logic.js';
 import { keeperPose, clamp } from './anim.js';
 
-const TW = 72, TH = 30; // base tile diamond (flatter iso = bigger board)
+const TW = 72; // base tile diamond width
+// Tile height: flatter on desktop (bigger board in a wide frame), taller
+// on phones, where the board is width-limited and a flat diamond leaves
+// a band of empty water between the maze and the tool row. fitTransform
+// sets this per frame; tileAt reads the same value, so picking matches.
+let TH = 30;
+
+// Where the EXIT pill sits. Below the door normally, above it when the
+// door is low in the frame or an actor (keeper/beast feet at [x, y])
+// would be covered by the pill — on the cover staging the beast stands
+// exactly where the below-door pill lands, hiding the second actor.
+export function exitLabelPlacement({ cx, cy, w, s, H, actors = [] }) {
+  const belowY = cy + 8 * s, aboveY = cy - 52 * s;
+  const overlapsAt = (labelX, labelY) => actors.filter(([ax, ay]) =>
+    ax + 32 * s > labelX - w / 2 && ax - 32 * s < labelX + w / 2 &&
+    ay - 74 * s < labelY + 28 * s && ay + 24 * s > labelY);
+  const low = cy + 40 * s > H - 100;
+  // An actor under the below-door pill lifts it above the door even if
+  // a tall keeper's hat then brushes it: feet and tile stay readable.
+  const above = low || overlapsAt(cx, belowY).length > 0;
+  const labelY = above ? aboveY : belowY;
+  // The lifted pill can still sit on the beast's face (cover staging:
+  // beast two tiles west of the door). Slide it away from any actor it
+  // covers, just far enough to clear him; the leader tick still names
+  // the door. Clamped by the caller to the frame.
+  let labelX = cx;
+  for (const [ax] of overlapsAt(labelX, labelY)) {
+    labelX = ax <= labelX ? ax + 32 * s + w / 2 + 4 * s : ax - 32 * s - w / 2 - 4 * s;
+  }
+  return { labelX, labelY, above };
+}
 
 function hash(x, y, salt = 0) {
   let h = (x * 374761393 + y * 668265263 + salt * 974634211) >>> 0;
@@ -43,12 +73,13 @@ export function createRenderer(canvas) {
     // slightly shorter tower and tight HUD/tip reserves let the diamond
     // span ~82-87% of a 1280px frame instead of ~70%, with the tower
     // finial, exit label, minimap and tip bar all still in frame.
+    const narrow = W < 640; // HUD wraps to two rows on phones
+    TH = narrow ? 38 : 30; // taller diamonds fill the phone frame
     const isoW = (level.w + level.h) * (TW / 2);
     const headroom = 128; // lighthouse tower + roof + finial above tile (0,0)
     const isoH = (level.w + level.h - 2) * (TH / 2) + headroom + 18;
-    const narrow = W < 640; // HUD wraps to two rows on phones
-    const topReserve = narrow ? 112 : 16; // board up: sky is not the subject
-    const bottomReserve = narrow ? 338 : -14; // phones: tools + Route Math own the bottom band
+    const topReserve = narrow ? 104 : 16; // board up: sky is not the subject
+    const bottomReserve = narrow ? 302 : -14; // phones: tools + Route Math own the bottom band
     const availH = Math.max(200, H - topReserve - bottomReserve);
     const zoom = view?.focus?.zoom || (narrow ? 0.99 : 1.055);
     const scale = Math.min((W * 1.02) / isoW, availH / isoH) * zoom;
@@ -121,8 +152,9 @@ export function createRenderer(canvas) {
       ctx.fillRect(sx, sy, 1.6, 1.6);
     }
     ctx.globalAlpha = 1;
-    // Moon with halo
-    const mx = W * 0.86, my = H * 0.11;
+    // Moon with halo. At 0.86 it hid behind the Route Math panel in
+    // every framed shot; 0.645 puts it in the open sky band instead.
+    const mx = W * 0.645, my = H * 0.10;
     const halo = ctx.createRadialGradient(mx, my, 4, mx, my, 90);
     halo.addColorStop(0, 'rgba(240,246,255,0.16)');
     halo.addColorStop(1, 'rgba(240,246,255,0)');
@@ -163,6 +195,78 @@ export function createRenderer(canvas) {
         ctx.beginPath(); ctx.ellipse(lx + sway, ly, 2.2, 3.4, 0, 0, Math.PI * 2); ctx.fill();
       }
     }
+    // Harbour landmarks: a dock crane and clock tower break the roofline
+    // so the sky band has named places, not repeated boxes.
+    ctx.fillStyle = 'rgba(6,20,32,0.92)';
+    const craneX = W * 0.70, craneBase = H * 0.345;
+    ctx.fillRect(craneX, craneBase - 118, 7, 118);
+    ctx.fillRect(craneX - 8, craneBase - 124, 96, 7);
+    ctx.fillRect(craneX + 78, craneBase - 118, 3, 44);
+    ctx.fillRect(craneX + 68, craneBase - 74, 22, 15); // hanging crate
+    ctx.strokeStyle = 'rgba(6,20,32,0.92)'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(craneX + 3, craneBase - 118); ctx.lineTo(craneX + 84, craneBase - 124); ctx.stroke();
+    const clockX = W * 0.16, clockBase = H * 0.345;
+    ctx.fillRect(clockX, clockBase - 104, 30, 104);
+    ctx.beginPath(); ctx.moveTo(clockX - 4, clockBase - 104); ctx.lineTo(clockX + 15, clockBase - 132);
+    ctx.lineTo(clockX + 34, clockBase - 104); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(255,217,138,0.85)';
+    ctx.beginPath(); ctx.arc(clockX + 15, clockBase - 88, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(20,32,40,0.9)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(clockX + 15, clockBase - 88); ctx.lineTo(clockX + 15, clockBase - 94);
+    ctx.moveTo(clockX + 15, clockBase - 88); ctx.lineTo(clockX + 20, clockBase - 86); ctx.stroke();
+    // Cloud bands + a gull flock: the sky band is weather, not void.
+    for (let i = 0; i < 5; i++) {
+      const cy2 = H * (0.05 + i * 0.055), cw = W * (0.22 + hash(i, 201) * 0.2);
+      const cx2 = ((hash(i, 203) * 1.2 + (reduce ? 0 : t * 0.004 * (i + 1))) % 1.2 - 0.1) * W;
+      ctx.fillStyle = `rgba(150,185,210,${0.05 + i * 0.012})`;
+      for (const [ox, oy, rr] of [[0, 0, 1], [-0.32, 4, 0.7], [0.3, 5, 0.75], [0.05, -6, 0.6]]) {
+        ctx.beginPath();
+        ctx.ellipse(cx2 + ox * cw, cy2 + oy, cw * 0.5 * rr, 11 * rr + 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.strokeStyle = 'rgba(215,232,245,0.55)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+    for (let i = 0; i < 7; i++) {
+      const gx = W * (0.30 + i * 0.045) + (reduce ? 0 : Math.sin(t * 0.7 + i) * 6);
+      const gy = H * (0.10 + (i % 3) * 0.028) + (reduce ? 0 : Math.sin(t * 2.2 + i * 1.9) * 2.5);
+      const flap = reduce ? 3 : 3 + Math.sin(t * 6 + i * 2.4) * 2.4;
+      ctx.beginPath();
+      ctx.moveTo(gx - 7, gy + flap); ctx.quadraticCurveTo(gx - 2, gy - 2, gx, gy);
+      ctx.quadraticCurveTo(gx + 2, gy - 2, gx + 7, gy + flap);
+      ctx.stroke();
+    }
+    // Distant sister lighthouse on the far headland, beam sweeping the
+    // sky band so the top of frame has a named place, not empty night.
+    const farX = W * 0.545, farBase = H * 0.345;
+    ctx.fillStyle = 'rgba(8,26,38,0.9)';
+    ctx.beginPath();
+    ctx.moveTo(farX - 46, farBase); ctx.lineTo(farX - 14, farBase - 26);
+    ctx.lineTo(farX + 20, farBase - 26); ctx.lineTo(farX + 52, farBase);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(216,222,226,0.78)';
+    ctx.beginPath();
+    ctx.moveTo(farX - 7, farBase - 24); ctx.lineTo(farX + 7, farBase - 24);
+    ctx.lineTo(farX + 4.6, farBase - 74); ctx.lineTo(farX - 4.6, farBase - 74);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(150,62,48,0.85)';
+    ctx.fillRect(farX - 6.2, farBase - 52, 12.4, 9);
+    ctx.fillRect(farX - 5.2, farBase - 70, 10.4, 7);
+    ctx.fillStyle = 'rgba(10,30,44,0.95)';
+    ctx.fillRect(farX - 5, farBase - 82, 10, 9);
+    ctx.fillStyle = 'rgba(255,217,138,0.95)';
+    ctx.beginPath(); ctx.arc(farX, farBase - 77.5, 3.2, 0, Math.PI * 2); ctx.fill();
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const sweep = reduce ? -0.5 : Math.sin(t * 0.35) * 0.55 - 0.15;
+    const beamGrad = ctx.createLinearGradient(farX, farBase - 78, farX + Math.cos(sweep) * W * 0.30, farBase - 78 + Math.sin(sweep) * W * 0.30);
+    beamGrad.addColorStop(0, 'rgba(255,217,138,0.20)');
+    beamGrad.addColorStop(1, 'rgba(255,217,138,0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(farX, farBase - 78);
+    ctx.lineTo(farX + Math.cos(sweep - 0.07) * W * 0.30, farBase - 78 + Math.sin(sweep - 0.07) * W * 0.30);
+    ctx.lineTo(farX + Math.cos(sweep + 0.07) * W * 0.30, farBase - 78 + Math.sin(sweep + 0.07) * W * 0.30);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
     // Distant headlands
     ctx.fillStyle = 'rgba(10,32,46,0.55)';
     ctx.beginPath();
@@ -295,7 +399,9 @@ export function createRenderer(canvas) {
           : /Fog|Channel/.test(level.name) ? 2
           : [...level.name].reduce((a, ch) => a + ch.charCodeAt(0), 0) % 2 ? 3 : 2;
         const env = families[fam];
-        const tone = env[Math.floor(hash(x, y, 5) * 3) % 3];
+        // District tone in 2x2 blocks (like the floor): a field of
+        // walls reads as harbour districts, not repeated grey boxes.
+        const tone = env[Math.floor(hash(x >> 1, y >> 1, 5) * 3) % 3];
         const base = lit ? tone : shade(tone, 0.94);
         const [cx, cy] = block(x, y, hgt, hgt + 12, shade(base, 1.52), shade(base, 0.78), shade(base, 1.0), 1.5);
         // Stone courses + staggered joints on both side faces.
@@ -316,6 +422,38 @@ export function createRenderer(canvas) {
           ctx.moveTo(jx, jy + (hgt + 12) * 0.34 * s);
           ctx.lineTo(jx, jy + (hgt + 12) * 0.67 * s);
           ctx.stroke();
+        }
+        // Material variation: each cap is four worn slabs, not one flat
+        // diamond — quadrant tones, chipped corners, salt stains.
+        for (let q = 0; q < 4; q++) {
+          const qx = cx + (q % 2 ? 1 : -1) * hw * 0.26, qy = cy + (q < 2 ? -1 : 1) * hh * 0.26;
+          ctx.fillStyle = q % 2 ? 'rgba(255,244,214,0.07)' : 'rgba(8,18,26,0.10)';
+          ctx.beginPath(); ctx.ellipse(qx, qy, hw * 0.30, hh * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+        }
+        if (hash(x, y, 151) > 0.66) { // salt tide-mark on the face
+          ctx.fillStyle = 'rgba(225,238,246,0.16)';
+          ctx.fillRect(cx - hw * 0.7, cy + hh + (hgt + 12) * 0.72 * s, hw * 1.4, 3.2 * s);
+        }
+        if (hash(x, y, 157) > 0.84) { // rope coil left on the cap
+          ctx.strokeStyle = 'rgba(196,164,110,0.9)'; ctx.lineWidth = 2.4 * s;
+          for (const rr of [8, 5.4, 2.8]) {
+            ctx.beginPath(); ctx.ellipse(cx, cy - 2 * s, rr * s, rr * 0.48 * s, 0, 0, Math.PI * 2); ctx.stroke();
+          }
+        } else if (hash(x, y, 163) > 0.88) { // fish crate on the cap
+          ctx.fillStyle = '#6e5439'; ctx.fillRect(cx - 11 * s, cy - 13 * s, 22 * s, 12 * s);
+          ctx.fillStyle = '#8a6844'; ctx.fillRect(cx - 11 * s, cy - 13 * s, 22 * s, 4 * s);
+          ctx.strokeStyle = 'rgba(40,26,14,0.7)'; ctx.lineWidth = 1.2 * s;
+          ctx.strokeRect(cx - 11 * s, cy - 13 * s, 22 * s, 12 * s);
+          ctx.beginPath(); ctx.moveTo(cx - 11 * s, cy - 7 * s); ctx.lineTo(cx + 11 * s, cy - 7 * s); ctx.stroke();
+        } else if (hash(x, y, 167) > 0.90) { // salt barrel on the cap
+          ctx.fillStyle = '#7a5c3d';
+          ctx.beginPath(); ctx.ellipse(cx, cy - 4 * s, 9 * s, 11 * s, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(40,26,14,0.75)'; ctx.lineWidth = 1.6 * s;
+          for (const by2 of [-10, -4, 2]) {
+            ctx.beginPath(); ctx.ellipse(cx, cy + by2 * s, 9 * s, 3.4 * s, 0, 0, Math.PI); ctx.stroke();
+          }
+          ctx.fillStyle = 'rgba(235,242,248,0.8)';
+          ctx.beginPath(); ctx.ellipse(cx, cy - 14 * s, 6.5 * s, 2.6 * s, 0, 0, Math.PI * 2); ctx.fill();
         }
         // Cap bevel: inset sheen diamond + front lip shadow, so the top
         // reads as a cut slab with thickness, not a flat clay diamond.
@@ -401,8 +539,27 @@ export function createRenderer(canvas) {
         return;
       }
       const hgt = 9 + hash(x, y, 9) * 27;
-      const base = lit ? '#4d5d66' : '#2f404b';
-      const [cx, cy] = block(x, y, hgt, hgt + 14, shade(base, 1.25), shade(base, 0.72), shade(base, 0.92), 3);
+      // Outer rocks vary per tile (slate / moss / warm granite) so a
+      // field of them never reads as repeated grey boxes.
+      const rockKind = hash(x, y, 171);
+      const base = lit
+        ? (rockKind > 0.66 ? '#5d6658' : rockKind > 0.33 ? '#4d5d66' : '#66594a')
+        : (rockKind > 0.66 ? '#37473e' : rockKind > 0.33 ? '#2f404b' : '#40382e');
+      const [cx, cy] = block(x, y, hgt, hgt + 14, shade(base, 1.18 + hash(x, y, 173) * 0.22), shade(base, 0.72), shade(base, 0.92), 3);
+      // Cap seams + moss flecks on outer rocks too: cut stone, not clay.
+      ctx.strokeStyle = 'rgba(8,18,26,0.45)'; ctx.lineWidth = 1.2 * s;
+      ctx.beginPath();
+      ctx.moveTo(cx - TW * 0.28 * s, cy - TH * 0.22 * s); ctx.lineTo(cx + TW * 0.28 * s, cy + TH * 0.22 * s);
+      ctx.moveTo(cx + TW * 0.28 * s, cy - TH * 0.22 * s); ctx.lineTo(cx - TW * 0.28 * s, cy + TH * 0.22 * s);
+      ctx.stroke();
+      if (hash(x, y, 177) > 0.42) {
+        ctx.fillStyle = lit ? 'rgba(110,160,110,0.65)' : 'rgba(70,110,80,0.6)';
+        for (let i = 0; i < 3; i++) {
+          const gx = cx + (hash(x, y, 180 + i) - 0.5) * TW * 0.5 * s;
+          const gy = cy + (hash(x, y, 186 + i) - 0.5) * TH * 0.4 * s;
+          ctx.beginPath(); ctx.ellipse(gx, gy, 4.2 * s, 2 * s, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
       if (touchesWater) {
         ctx.strokeStyle = 'rgba(190,225,242,0.28)';
         ctx.lineWidth = 1.5 * s;
@@ -437,9 +594,15 @@ export function createRenderer(canvas) {
       }
       return;
     }
-    if (c === '.' || c === 'k' || c === 'o' || c === 'O' || c === 'D' || c === 'x' || CURRENT_DIRS[c]) {
+    if (c === '.' || c === 'k' || c === 'o' || c === 'O' || c === 'D' || c === 'x' || Object.hasOwn(CURRENT_DIRS, c)) {
       const warm = lit ? 1.18 : 0.82;
-      const top = shade((x + y) % 2 ? '#b3a58d' : '#9c8d74', warm * (0.95 + hash(x, y, 4) * 0.10)); // warm stone floors
+      // District tones in 2x2 blocks, not a uniform checkerboard: the
+      // harbour floor breaks into worn stone districts (warm, slate,
+      // moss, sand) so a wide pier field has places, not repeats.
+      const district = ['#b3a58d', '#9aa08d', '#a89a7e', '#8f9aa0'][
+        Math.floor(hash(x >> 1, y >> 1, 181) * 4) % 4];
+      const top = shade(district, warm * ((x + y) % 2 ? 1.03 : 0.94)
+        * (0.95 + hash(x, y, 4) * 0.10));
       const [cx, cy] = block(x, y, 10, 24, top, shade('#3c4a52', warm), shade('#4c5c64', warm), 1);
       // Stone seams + wet sheen in the beam.
       ctx.strokeStyle = 'rgba(20,32,40,0.35)';
@@ -454,8 +617,36 @@ export function createRenderer(canvas) {
         ctx.fillStyle = 'rgba(255,217,138,0.13)';
         diamond(cx, cy, s, 1); ctx.fill();
       }
-      if (c === '.') drawPierDecor(x, y, cx, cy, lit, t);
-      else drawMechanicTile(x, y, c, cx, cy, lit, t);
+      if (hash(x, y, 167) > 0.78) { // rain puddle catching the beam
+        ctx.fillStyle = lit ? 'rgba(255,217,138,0.30)' : 'rgba(150,195,225,0.20)';
+        ctx.beginPath();
+        ctx.ellipse(cx + (hash(x, y, 169) - 0.5) * 18 * s, cy + 2 * s, 13 * s, 5 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.beginPath(); ctx.ellipse(cx - 4 * s, cy, 5 * s, 1.8 * s, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      if (c === '.') {
+        // Painted harbour markings + iron drains on a few floor tiles:
+        // muted wayfinding paint, never a second saturated focal.
+        const mark = hash(x, y, 191);
+        if (mark > 0.86) {
+          ctx.strokeStyle = lit ? 'rgba(120,190,180,0.55)' : 'rgba(90,150,145,0.42)';
+          ctx.lineWidth = 3 * s; ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(cx - TW * 0.30 * s, cy + TH * 0.10 * s);
+          ctx.lineTo(cx + TW * 0.30 * s, cy - TH * 0.10 * s);
+          ctx.stroke();
+        } else if (mark > 0.76) {
+          ctx.fillStyle = 'rgba(28,38,44,0.72)';
+          ctx.beginPath(); ctx.ellipse(cx, cy + 2 * s, 10 * s, 4.6 * s, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = 'rgba(190,215,230,0.38)'; ctx.lineWidth = 1.2 * s;
+          for (const gx of [-6, -2, 2, 6]) {
+            ctx.beginPath(); ctx.moveTo(cx + gx * s, cy - 1.5 * s);
+            ctx.lineTo(cx + gx * s, cy + 5.5 * s); ctx.stroke();
+          }
+        }
+        drawPierDecor(x, y, cx, cy, lit, t);
+      } else drawMechanicTile(x, y, c, cx, cy, lit, t);
     } else if (c === 'p' || c === 'f') {
       const r = raise.get(key) ?? (lit ? 1 : 0);
       if (c === 'f' && r < 0.04) {
@@ -482,6 +673,13 @@ export function createRenderer(canvas) {
         ctx.beginPath();
         ctx.moveTo(cx - TW * 0.36 * s, cy + f * TH * s);
         ctx.lineTo(cx + TW * 0.36 * s, cy + f * TH * s + TH * 0.36 * s * 0);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(52,34,18,0.45)'; ctx.lineWidth = 1 * s;
+      for (let gi = 0; gi < 3; gi++) { // wood grain following the slats
+        const gy = cy + (gi - 1) * TH * 0.16 * s;
+        ctx.beginPath(); ctx.moveTo(cx - TW * 0.32 * s, gy);
+        ctx.quadraticCurveTo(cx, gy + (hash(x, y, 171 + gi) - 0.5) * 5 * s, cx + TW * 0.32 * s, gy);
         ctx.stroke();
       }
       ctx.fillStyle = 'rgba(255,240,200,0.85)';
@@ -538,7 +736,7 @@ export function createRenderer(canvas) {
       ctx.fillStyle = 'rgba(235,242,248,0.55)';
       ctx.font = `700 ${10 * s}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.fillText(open > 0.5 ? 'OPEN' : 'OPENS IN 1', cx, cy + 16 * s);
+      ctx.fillText(open > 0.5 ? 'OPEN' : state.anchored ? 'OPENS IN 2' : 'OPENS IN 1', cx, cy + 16 * s);
       // Progress ring on the sign disc: arc = how open the sluice is.
       ctx.strokeStyle = accent; ctx.lineWidth = 2.6 * s;
       ctx.beginPath();
@@ -611,17 +809,17 @@ export function createRenderer(canvas) {
       glow.addColorStop(0, 'rgba(190,205,235,0.34)'); glow.addColorStop(1, 'rgba(190,205,235,0)');
       ctx.fillStyle = glow; ctx.fillRect(cx - 30 * s, cy - 48 * s, 60 * s, 60 * s); ctx.restore();
       ctx.strokeStyle = 'rgba(205,218,240,0.88)'; ctx.lineWidth = 3.2 * s;
-      ctx.beginPath(); ctx.ellipse(cx, cy - 20 * s, 15 * s, 21 * s, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx, cy - 24 * s, 19 * s, 27 * s, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.strokeStyle = 'rgba(150,170,205,0.65)'; ctx.lineWidth = 2 * s;
       for (let i = 0; i < 3; i++) {
         const a = spin + i * Math.PI * 2 / 3;
         ctx.beginPath();
-        ctx.arc(cx + Math.cos(a) * 15 * s, cy - 20 * s + Math.sin(a) * 21 * s, 2.6 * s, 0, Math.PI * 2);
+        ctx.arc(cx + Math.cos(a) * 19 * s, cy - 24 * s + Math.sin(a) * 27 * s, 3.2 * s, 0, Math.PI * 2);
         ctx.stroke();
       }
-      ctx.fillStyle = '#dfe8f5'; ctx.font = `900 ${13 * s}px system-ui, sans-serif`;
-      ctx.textAlign = 'center'; ctx.fillText('☾', cx, cy - 15 * s);
-    } else if (CURRENT_DIRS[c]) {
+      ctx.fillStyle = '#dfe8f5'; ctx.font = `900 ${17 * s}px system-ui, sans-serif`;
+      ctx.textAlign = 'center'; ctx.fillText('☾', cx, cy - 18 * s);
+    } else if (Object.hasOwn(CURRENT_DIRS, c)) {
       const [dx, dy] = CURRENT_DIRS[c];
       const vx = (dx - dy) * 0.72, vy = (dx + dy) * 0.36;
       const flow = view.reduce ? 0 : (t * 0.55 + hash(x, y, 12)) % 1;
@@ -945,20 +1143,35 @@ export function createRenderer(canvas) {
     const { level, state } = view;
     const s = transform.scale;
     const unlocked = state.shardMask === (1 << level.shards.length) - 1;
-    const [cx, cy] = proj(level.exit[0], level.exit[1], 10);
+    const [doorX, cy] = proj(level.exit[0], level.exit[1], 10);
     const text = unlocked ? 'EXIT — OPEN' : 'LOCKED — NEED SHARDS';
-    ctx.font = `900 ${16 * s}px system-ui, sans-serif`;
-    const w = ctx.measureText(text).width + 18 * s;
+    ctx.font = `900 ${19 * s}px system-ui, sans-serif`;
+    const w = ctx.measureText(text).width + 22 * s;
+    // Keep the whole pill in frame even when the door hugs an edge.
+    const cx = Math.max(w / 2 + 6, Math.min(W - w / 2 - 6, doorX));
     ctx.fillStyle = unlocked ? 'rgba(6,120,70,0.95)' : 'rgba(8,26,39,0.88)';
     ctx.strokeStyle = unlocked ? 'rgba(120,255,190,0.8)' : 'rgba(255,217,138,0.75)';
     ctx.lineWidth = 1.2 * s;
-    const labelY = Math.min(cy + 8 * s, H - 58);
+    // Below the door normally; above it when the door sits low in the
+    // frame or the keeper/beast stands where the pill would land.
+    const actors = [view.keeperPos, view.beastPos].filter(Boolean)
+      .map(([ax, ay]) => proj(ax, ay, 10));
+    const placed = exitLabelPlacement({ cx, cy, w, s, H, actors });
+    const { labelY, above } = placed;
+    const labelX = Math.max(w / 2 + 6, Math.min(W - w / 2 - 6, placed.labelX));
     ctx.beginPath();
-    ctx.roundRect(cx - w / 2, labelY, w, 23 * s, 10 * s);
+    ctx.roundRect(labelX - w / 2, labelY, w, 28 * s, 12 * s);
     ctx.fill(); ctx.stroke();
+    if (above) { // leader tick down to the door it names
+      ctx.beginPath();
+      ctx.moveTo(doorX - 6 * s, labelY + 27 * s);
+      ctx.lineTo(doorX + 6 * s, labelY + 27 * s);
+      ctx.lineTo(doorX, labelY + 38 * s);
+      ctx.closePath(); ctx.fill();
+    }
     ctx.fillStyle = unlocked ? '#b8ffd8' : '#ffe2a0';
     ctx.textAlign = 'center';
-    ctx.fillText(text, cx, labelY + 16.5 * s);
+    ctx.fillText(text, labelX, labelY + 20 * s);
   }
 
   function drawShard(x, y, t, collected) {
@@ -1343,15 +1556,11 @@ export function createRenderer(canvas) {
       ctx.stroke();
     }
     const blink = (!view.reduce && (t % 3.7) > 3.55) ? 0.15 : 1;
-    ctx.fillStyle = '#e0785a';
     const lookX = clamp(screenVx * 2.4, -2.4, 2.4) * s;
     const lookY = clamp(screenVy * 2.4, -1.4, 1.4) * s;
-    for (const side of [-1, 1]) {
-      ctx.beginPath();
-      ctx.ellipse(cx + side * 5.4 * s + lookX, groundY - hover - 19 * s + lookY, 2.5 * s, 2.5 * s * blink, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
     // Solid core so the silhouette reads, jaw dropping as it surges.
+    // Eyes are painted AFTER the core below: painted before it, the
+    // opaque core ellipse swallowed them and the face read eyeless.
     const core = ctx.createRadialGradient(cx, groundY - hover - 16 * s, 2, cx, groundY - hover - 16 * s, 17 * s);
     core.addColorStop(0, 'rgba(52,22,26,0.98)'); core.addColorStop(0.78, 'rgba(42,18,24,0.96)'); core.addColorStop(1, 'rgba(42,18,24,0)');
     ctx.fillStyle = core;
@@ -1365,6 +1574,13 @@ export function createRenderer(canvas) {
     ctx.beginPath();
     ctx.ellipse(cx, groundY - hover - 9 * s + jaw * 0.4, 8.5 * s, jaw, 0, 0, Math.PI);
     ctx.fill();
+    // Glowing eyes on top of the core, tracking its travel.
+    ctx.fillStyle = '#e0785a';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(cx + side * 5.4 * s + lookX, groundY - hover - 19 * s + lookY, 2.5 * s, 2.5 * s * blink, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.strokeStyle = 'rgba(200,225,245,0.75)'; ctx.lineWidth = 1.8 * s; ctx.lineCap = 'round';
     for (const side of [-1, 1]) {
       ctx.beginPath();
@@ -1650,7 +1866,7 @@ export function createRenderer(canvas) {
     if (!view.previewOn || view.state.won) return;
     const { level, state } = view;
     const s = transform.scale;
-    const nextA = (state.a + 1) % 8;
+    const nextA = state.anchored ? state.a : (state.a + 1) % 8; // anchor holds the beam
     const [lx, ly] = proj(level.light[0], level.light[1], 96);
     const ang = nextA * Math.PI / 4;
     let vx = Math.cos(ang) - Math.sin(ang), vy = (Math.cos(ang) + Math.sin(ang)) / 2;
@@ -1668,7 +1884,9 @@ export function createRenderer(canvas) {
     for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
       const c = level.tiles[y][x];
       if (c !== 'p' && c !== 'f') continue;
-      const now = isLit(level, x, y, state.a), next = isLit(level, x, y, nextA);
+      const nearKeeper = Math.abs(x - state.x) + Math.abs(y - state.y) <= 2;
+      const now = isLit(level, x, y, state.a) || (state.lanternTurns > 0 && nearKeeper);
+      const next = isLit(level, x, y, nextA) || (state.lanternTurns > 1 && nearKeeper);
       if (now === next) continue;
       const [cx, cy] = proj(x, y, 16);
       const pulse = view.reduce ? 1 : 1 + 0.14 * Math.sin(t * 5);
@@ -1784,7 +2002,7 @@ export function createRenderer(canvas) {
     // One merged board pill by the keeper: over-best delta + chalk waits.
     // (Next-beam direction is the dashed arrow + Route Math forecast line;
     // printing it again on the board was duplicate text competing with EXIT.)
-    if (d.overBest !== null && d.overBest !== undefined) {
+    if (!view.shot && W >= 640 && d.overBest !== null && d.overBest !== undefined) { // cover/phone declutter: no duplicate pill
       const [kx, ky] = proj(view.keeperPos[0], view.keeperPos[1], 86);
       const waitPart = view._chalkWaits > 0
         ? ` \u00b7 ${view._chalkWaits} WAIT${view._chalkWaits > 1 ? 'S' : ''} AHEAD ON ROUTE` : '';
@@ -1814,9 +2032,12 @@ export function createRenderer(canvas) {
     for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
       const c = level.tiles[y][x];
       if (c === 'p' || c === 'f') {
-        const now = isLit(level, x, y, state.a), next = isLit(level, x, y, nextA);
+        const nearKeeper = Math.abs(x - state.x) + Math.abs(y - state.y) <= 2;
+      const now = isLit(level, x, y, state.a) || (state.lanternTurns > 0 && nearKeeper);
+      const next = isLit(level, x, y, nextA) || (state.lanternTurns > 1 && nearKeeper);
         if (now !== next) items.push({ x, y, kind: next ? 'RISES' : 'SINKS', arrow: next ? '\u25b2' : '\u25bc' });
-      } else if (c === 'g' || c === 'G') {
+      } else if ((c === 'g' || c === 'G') && nextA % 2 !== state.a % 2) {
+        // Anchored beam: gates do not flip, so outline nothing.
         const openNext = (c === 'g') === (nextA % 2 === 0);
         items.push({ x, y, kind: openNext ? 'GATE OPENS' : 'GATE SHUTS', arrow: openNext ? '\u25b2' : '\u25bc' });
       }
@@ -1829,12 +2050,19 @@ export function createRenderer(canvas) {
     const seenKind = new Set();
     // Label the representative closest to the split focus, one per kind.
     const fx = v.focus?.x ?? v.level.w / 2, fy = v.focus?.y ?? v.level.h / 2;
-    const reps = [...items].sort((a, b) =>
-      (Math.abs(a.x - fx) + Math.abs(a.y - fy)) - (Math.abs(b.x - fx) + Math.abs(b.y - fy)));
+    // Prefer a representative in the middle band of the frame: the
+    // nearest flipping tile can sit at the very top, forcing its pill
+    // into a long diagonal arrow across the whole right half.
+    const repScore = (it) => {
+      const [, py] = proj(it.x, it.y, 18);
+      const band = py < H * 0.30 ? (H * 0.30 - py) / 14 : py > H * 0.78 ? (py - H * 0.78) / 14 : 0;
+      return Math.abs(it.x - fx) + Math.abs(it.y - fy) + band;
+    };
+    const reps = [...items].sort((a, b) => repScore(a) - repScore(b));
     const labelSet = new Set();
     for (const it of reps) {
-      const group = it.kind.startsWith('GATE') ? 'GATE' : it.kind;
-      if (!seenKind.has(group)) { seenKind.add(group); labelSet.add(it); }
+      if (it.kind !== 'RISES') continue; // outlines prove sinks/gates
+      if (!seenKind.has(it.kind)) { seenKind.add(it.kind); labelSet.add(it); }
     }
     for (const it of items) {
       const [cx, cy] = proj(it.x, it.y, 18);
@@ -1845,18 +2073,19 @@ export function createRenderer(canvas) {
       diamond(cx, cy, s, 0.5); ctx.stroke();
       if (labelled && labelSet.has(it)) {
         const text = `${it.arrow} ${it.kind}`;
-        ctx.font = `900 ${17.5 * s}px system-ui, sans-serif`;
+        ctx.font = `900 ${22 * s}px system-ui, sans-serif`;
         const w = ctx.measureText(text).width + 20 * s;
-        const ly = Math.max(64, cy - (it.kind.startsWith('GATE') ? 6 : 44) * s);
-        const lx = Math.max(W / 2 + w / 2 + 8, Math.min(W - 252 - w / 2, cx - (it.kind === 'RISES' ? 0 : 86 * s)) /* clear of Route Math + keeper */);
+        // Pills hug their tile: no long diagonal arrows crossing the scene.
+        const ly = Math.max(72, Math.min(cy - 34 * s, cy - (it.kind.startsWith('GATE') ? 6 : 50) * s));
+        const lx = Math.max(W / 2 + w / 2 + 8, Math.min(W - 304 - w / 2, cx - (it.kind === 'RISES' ? 0 : 86 * s)) /* clear of Route Math + keeper */);
         ctx.fillStyle = 'rgba(6,20,32,0.92)';
-        ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - 13 * s, w, 26 * s, 13 * s); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - 16 * s, w, 32 * s, 16 * s); ctx.fill();
         ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.2 * s; ctx.stroke();
         ctx.fillStyle = '#ffffff'; ctx.textAlign = 'center';
-        ctx.fillText(text, lx, ly + 5.5 * s);
+        ctx.fillText(text, lx, ly + 7 * s);
         // Arrow from pill down to the flipping tile.
         ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 3.2 * s; ctx.lineCap = 'round';
-        ctx.beginPath(); ctx.moveTo(lx, ly + 14 * s); ctx.lineTo(cx, cy - 14 * s); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(lx, ly + 17 * s); ctx.lineTo(cx, cy - 14 * s); ctx.stroke();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.moveTo(cx, cy - 8 * s); ctx.lineTo(cx - 5 * s, cy - 17 * s); ctx.lineTo(cx + 5 * s, cy - 17 * s);
@@ -1877,14 +2106,15 @@ export function createRenderer(canvas) {
     const motesGot = (level.motes || []).filter((_, i) => state.moteMask & (1 << i)).length;
     const candidates = [];
     if (level.doors?.length) candidates.push({ at: level.doors[0],
-      text: state.openedMask ? '\u269f KEY DOOR \u00b7 OPENED' : '\u269f BRASS KEY OPENS THIS DOOR' });
+      text: state.openedMask ? '\u269f KEY DOOR \u00b7 OPENED' : '\u269f KEY DOOR \u00b7 LOCKED' });
     if (level.portals?.length === 2) {
       const near = [...level.portals].sort((a, b) =>
         (Math.abs(a[0] - fx) + Math.abs(a[1] - fy)) - (Math.abs(b[0] - fx) + Math.abs(b[1] - fy)))[0];
-      candidates.push({ at: near, text: '\u263e MOON GATE TELEPORTS' });
+      candidates.push({ at: near, text: '\u263e MOON GATE = TELEPORT' });
     }
-    if (level.movers?.length) candidates.push({ at: moverCells(level, state.moverPhase || 0)[0],
-      text: '\u25a6 DRIFT STONE SLIDES EACH TURN' });
+    const moverAt = level.movers?.length ? moverCells(level, state.moverPhase || 0)[0] : null;
+    if (moverAt) candidates.push({ at: moverAt,
+      text: '\u25a6 DRIFT STONE SLIDES' });
     if (level.motes?.length) {
       const left = level.motes.filter((_, i) => !(state.moteMask & (1 << i)));
       if (left.length) candidates.push({ at: left[0],
@@ -1892,21 +2122,33 @@ export function createRenderer(canvas) {
     }
     candidates.sort((a, b) =>
       (Math.abs(a.at[0] - fx) + Math.abs(a.at[1] - fy)) - (Math.abs(b.at[0] - fx) + Math.abs(b.at[1] - fy)));
-    candidates.slice(0, 2).forEach((c, ci) => {
+    // Left object gets the left pill: ordering by screen x (not by
+    // focus distance) keeps the two leader arrows from crossing.
+    const chosen = candidates.slice(0, 2)
+      .sort((a, b) => proj(a.at[0], a.at[1], 30)[0] - proj(b.at[0], b.at[1], 30)[0]);
+    chosen.forEach((c, ci) => {
       const [cx, cy] = proj(c.at[0], c.at[1], 30);
       // Gold proof ring: the named object itself, not just its label.
+      // Kept tight and low so it never swallows the door's LOCKED tag.
       ctx.save(); ctx.strokeStyle = 'rgba(255,217,138,0.95)'; ctx.lineWidth = 3 * s;
-      ctx.beginPath(); ctx.ellipse(cx, cy + 18 * s, 34 * s, 16 * s, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(cx, cy + 22 * s, 29 * s, 13 * s, 0, 0, Math.PI * 2); ctx.stroke();
       ctx.restore();
-      ctx.font = `900 ${15 * s}px system-ui, sans-serif`;
-      const w = ctx.measureText(c.text).width + 20 * s;
-      const lx = Math.max(W / 2 + w / 2 + 8, Math.min(W - 252 - w / 2, cx) /* clear of Route Math */);
-      const ly = Math.max(70, cy - (88 + ci * 34) * s); // stagger above RISES/SINKS pills
+      ctx.font = `900 ${17 * s}px system-ui, sans-serif`;
+      const w = ctx.measureText(c.text).width + 22 * s;
+      // Pills sit just above their object, staggered apart, so arrows
+      // stay short and never rake across the whole right half.
+      // Stagger sideways as well as up: two centred pills over two
+      // neighbouring objects made their arrows cross like scissors.
+      // Left object, higher pill; right object, lower pill — with lx
+      // tracking cx, the leader arrows stay near-vertical and parallel
+      // instead of crossing like scissors over the keeper.
+      const lx = Math.max(W / 2 + w / 2 + 8, Math.min(W - 304 - w / 2, cx + (ci ? 52 : -52) * s));
+      const ly = Math.max(70, cy - (ci ? 84 : 132) * s);
       ctx.fillStyle = 'rgba(6,20,32,0.92)';
-      ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - 12 * s, w, 24 * s, 12 * s); ctx.fill();
+      ctx.beginPath(); ctx.roundRect(lx - w / 2, ly - 15 * s, w, 30 * s, 15 * s); ctx.fill();
       ctx.strokeStyle = 'rgba(255,217,138,0.85)'; ctx.lineWidth = 1.4 * s; ctx.stroke();
       ctx.fillStyle = '#ffe9a8'; ctx.textAlign = 'center';
-      ctx.fillText(c.text, lx, ly + 4.5 * s);
+      ctx.fillText(c.text, lx, ly + 6 * s);
       ctx.strokeStyle = 'rgba(255,217,138,0.9)'; ctx.lineWidth = 2 * s; ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(lx, ly + 13 * s); ctx.lineTo(cx, cy - 12 * s); ctx.stroke();
       ctx.fillStyle = '#ffe9a8';
@@ -1972,6 +2214,7 @@ export function createRenderer(canvas) {
   }
 
   function draw(v) {
+    const t = v.time; // urgent pulse below needs the same clock as drawScene
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (v.split) {
       // Before/after: same board, same camera, one step apart. Left is
@@ -1981,17 +2224,29 @@ export function createRenderer(canvas) {
       const focus = v.focus || { x: v.level.w / 2, y: v.level.h / 2, zoom: 1.4 };
       ctx.save();
       ctx.beginPath(); ctx.rect(0, 0, W / 2, H); ctx.clip();
-      drawScene({ ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.25, fy: 0.54 } });
+      drawScene({ ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.25, fy: focus.fy ?? 0.50 } });
       drawSplitDiff(v, false); // left: outlines only, compare against right
       ctx.restore();
       ctx.save();
       ctx.beginPath(); ctx.rect(W / 2, 0, W / 2, H); ctx.clip();
+      // The right half is one real step later: drift stones slide to
+      // their next cells (unless frozen or the keeper blocks the
+      // landing), lantern/freeze counters tick down with the turn.
+      const frozenNext = v.state.freezeTurns > 0;
+      const nextPhase = frozenNext ? (v.state.moverPhase || 0) : ((v.state.moverPhase || 0) ^ 1);
+      const nextMovers = moverCells(v.level, nextPhase);
+      const moverHeld = nextMovers.some(([mx, my]) => mx === v.state.x && my === v.state.y);
       drawScene({
-        ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.75, fy: 0.54 },
-        state: { ...v.state, a: v.split.nextA, steps: v.state.steps + 1 },
-        beamFloat: v.beamFloat + 1,
+        ...v, split: null, decision: null, noExitLabel: true, focus: { ...focus, fx: 0.75, fy: focus.fy ?? 0.50 },
+        state: { ...v.state, a: v.split.nextA, steps: v.state.steps + 1,
+          moverPhase: moverHeld ? (v.state.moverPhase || 0) : nextPhase,
+          lanternTurns: Math.max(0, (v.state.lanternTurns || 0) - 1),
+          freezeTurns: Math.max(0, (v.state.freezeTurns || 0) - 1) },
+        beamFloat: v.beamFloat + (v.split.nextA === v.state.a ? 0 : 1), // anchored: beam holds
         raise: v.split.raise, gateOpen: v.split.gateOpen,
         beastPos: v.beastNext || v.beastPos, beastMotion: null,
+        moverPos: moverHeld ? v.moverPos : nextMovers.map((c) => [...c]),
+        moverMotions: [],
         chalkPoints: null, previewOn: false, intentOn: false,
       });
       drawSplitDiff(v, true); // right: RISES / SINKS / GATE OPENS labelled
@@ -2010,7 +2265,7 @@ export function createRenderer(canvas) {
         ctx.fillText(text, cx, 38);
       };
       label(W * 0.25, `NOW \u00b7 BEAM ${names[v.state.a]}`);
-      label(W * 0.695, `NEXT STEP \u00b7 BEAM ${names[v.split.nextA]}`);
+      label(W * 0.655, `NEXT \u00b7 BEAM ${names[v.split.nextA]}`); // clear of Route Math panel
       ctx.font = '900 13px system-ui, sans-serif';
       const mid = '+1 STEP';
       const mw = ctx.measureText(mid).width + 22;

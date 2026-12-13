@@ -10,18 +10,33 @@
 export function createAudioState() {
   return { started: false, musicOn: true, sfxOn: true, urgent: false, bar: 0 };
 }
+const audioState = (state) =>
+  state && typeof state === 'object' ? state : createAudioState();
 export function toggleMusic(state) {
-  return { ...state, musicOn: !state.musicOn };
+  const s = audioState(state);
+  return { ...s, musicOn: !s.musicOn };
 }
 export function toggleSfx(state) {
-  return { ...state, sfxOn: !state.sfxOn };
+  const s = audioState(state);
+  return { ...s, sfxOn: !s.sfxOn };
 }
 export function setUrgentState(state, urgent) {
-  return { ...state, urgent: !!urgent };
+  return { ...audioState(state), urgent: !!urgent };
 }
 // Bar length in seconds: calm ~72bpm, urgent ~100bpm.
 export function barSeconds(urgent) {
   return urgent ? 2.4 : 3.33;
+}
+// A backgrounded tab throttles setInterval to ~1/min while the audio
+// clock keeps running. Without this, returning to the tab would try to
+// schedule every missed bar at once (a burst of stale notes / a hang).
+// Skip whole missed bars instead: music resumes on the next bar, in time.
+export function skipMissedBars(nextBarAt, now, urgent) {
+  const bar = barSeconds(urgent);
+  if (!Number.isFinite(nextBarAt) || !Number.isFinite(now) || nextBarAt >= now - bar)
+    return { nextBarAt, skipped: 0 };
+  const skipped = Math.floor((now - nextBarAt) / bar);
+  return { nextBarAt: now + 0.08, skipped };
 }
 // Chord progression: [bassRoot, padNotes...] in Hz.
 export const PROGRESSION = [
@@ -31,6 +46,9 @@ export const PROGRESSION = [
   [49.0, 98.0, 123.47, 146.83, 196.0],    // G6
 ];
 export const MELODY = [440, 523.25, 587.33, 659.25, 783.99, 880];
+// Layered harbour soundscape: pad + bass + plucks + bell + waves + rain
+// patter + distant gulls, each on its own gain so nothing masks the SFX.
+export const AUDIO_LAYERS = ['pad', 'bass', 'plucks', 'bell', 'waves', 'rain', 'gulls', 'urgent-tick'];
 
 let state = createAudioState();
 let ctx = null;
@@ -64,6 +82,7 @@ function ensure() {
   delaySend = ctx.createGain(); delaySend.gain.value = 1;
   delaySend.connect(delay);
   startWaves();
+  startRain();
   return true;
 }
 
@@ -75,7 +94,9 @@ export function isMuted() { return !state.sfxOn; }
 export function setMusicOn(on) {
   state = { ...state, musicOn: !!on };
   if (musicBus) musicBus.gain.linearRampToValueAtTime(on ? 0.5 : 0, ctx.currentTime + 0.3);
-  if (on) startMusic();
+  // Do not create an AudioContext at boot (autoplay warnings, suspended
+  // scheduler): sfx.unlock() starts music on the first user gesture.
+  if (on && ctx) startMusic();
 }
 export function setSfxOn(on) {
   state = { ...state, sfxOn: !!on };
@@ -113,6 +134,37 @@ function startWaves() {
   src.start(); lfo.start();
 }
 
+// Soft rain patter: highpassed noise, barely-there, swelling slowly.
+function startRain() {
+  const len = ctx.sampleRate * 2;
+  const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * 0.5;
+  const src = ctx.createBufferSource(); src.buffer = buffer; src.loop = true;
+  const filter = ctx.createBiquadFilter(); filter.type = 'highpass'; filter.frequency.value = 3800;
+  const gain = ctx.createGain(); gain.gain.value = 0.012;
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.05;
+  const lfoGain = ctx.createGain(); lfoGain.gain.value = 0.006;
+  lfo.connect(lfoGain); lfoGain.connect(gain.gain);
+  src.connect(filter); filter.connect(gain); gain.connect(musicBus);
+  src.start(); lfo.start();
+}
+// One distant gull cry: two falling chirps through the harbour echo.
+function gullCry(at) {
+  for (const off of [0, 0.28]) {
+    const osc = ctx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(1480, at + off);
+    osc.frequency.exponentialRampToValueAtTime(980, at + off + 0.22);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0, at + off);
+    g.gain.linearRampToValueAtTime(0.016, at + off + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, at + off + 0.26);
+    osc.connect(g); g.connect(musicBus);
+    const send = ctx.createGain(); send.gain.value = 0.9;
+    g.connect(send); send.connect(delaySend);
+    osc.start(at + off); osc.stop(at + off + 0.3);
+  }
+}
 function tone(freq, dur, { type = 'sine', gain = 0.2, slideTo = null, delay = 0, bus = null, echo = 0 } = {}) {
   if (!ensure()) return;
   const t0 = ctx.currentTime + delay;
@@ -211,6 +263,7 @@ function scheduleBar(barIndex, t0) {
       osc.start(at); osc.stop(at + 2.8);
     }
   }
+  if (barIndex % 8 === 5 && !state.urgent) gullCry(t0 + bar * 0.72); // gulls keep their distance
   // Urgent layer: ticking clock + heartbeat under the same chords.
   if (state.urgent) {
     for (let beat = 0; beat < 4; beat++) {
@@ -245,6 +298,8 @@ function startMusic() {
   state = { ...state, started: true };
   nextBarAt = ctx.currentTime + 0.08;
   const tick = () => {
+    const skip = skipMissedBars(nextBarAt, ctx.currentTime, state.urgent);
+    if (skip.skipped) { nextBarAt = skip.nextBarAt; state = { ...state, bar: state.bar + skip.skipped }; }
     while (nextBarAt < ctx.currentTime + 0.9) {
       scheduleBar(state.bar, nextBarAt);
       nextBarAt += barSeconds(state.urgent);
@@ -340,6 +395,12 @@ export const sfx = {
   },
   win() {
     if (!state.sfxOn) return;
+    if (musicBus && ctx) { // duck the pad so the fanfare owns the moment
+      musicBus.gain.cancelScheduledValues(ctx.currentTime);
+      musicBus.gain.setValueAtTime(musicBus.gain.value, ctx.currentTime);
+      musicBus.gain.linearRampToValueAtTime(0.22, ctx.currentTime + 0.12);
+      musicBus.gain.linearRampToValueAtTime(state.musicOn ? 0.5 : 0, ctx.currentTime + 2.2);
+    }
     [523.3, 659.3, 784, 1046.5, 1318.5, 1568].forEach((f, i) =>
       tone(f, 0.7, { type: 'triangle', gain: 0.13, delay: i * 0.11, echo: 0.55 }));
     tone(261.6, 1.6, { gain: 0.07, delay: 0.1 });
@@ -377,6 +438,24 @@ export const sfx = {
     if (!state.sfxOn) return;
     [784, 987.8, 1174.7, 1568].forEach((f, i) =>
       tone(f, 0.55, { type: 'triangle', gain: 0.1, delay: i * 0.09, echo: 0.6 }));
+  },
+  prism() { // glassy reverse sweep: the beam visibly turns back
+    if (!state.sfxOn) return;
+    tone(1568, 0.4, { type: 'triangle', gain: 0.08, slideTo: 784, echo: 0.6 });
+    tone(2349, 0.35, { gain: 0.04, delay: 0.07, slideTo: 1174.7, echo: 0.6 });
+    noiseBurst(0.22, { freq: 3200, gain: 0.03, q: 2.5 });
+  },
+  bell() { // deep stillwater toll + frozen shimmer
+    if (!state.sfxOn) return;
+    tone(196, 1.4, { type: 'triangle', gain: 0.11, echo: 0.8 });
+    tone(392, 1.1, { gain: 0.05, delay: 0.05, echo: 0.8 });
+    tone(1568, 0.7, { gain: 0.03, delay: 0.12, echo: 0.7 });
+  },
+  hook() { // rope whoosh up, metal catch on the beacon
+    if (!state.sfxOn) return;
+    noiseBurst(0.35, { freq: 1400, gain: 0.07, q: 1.4 });
+    tone(659.3, 0.3, { type: 'triangle', gain: 0.08, delay: 0.18, slideTo: 1318.5, echo: 0.5 });
+    tone(2093, 0.4, { gain: 0.045, delay: 0.34, echo: 0.65 });
   },
   unlockDoor() {
     if (!state.sfxOn) return;

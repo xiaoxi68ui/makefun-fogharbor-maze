@@ -4,7 +4,7 @@ import {
   PARSED_LEVELS, newGame, step, solve, hint, isLit, beastAt, generateEndless,
   starsFor, starBreakdown, ACTIONS, parTimeFor, timeState, shardsDone, planRoute, chalkRoute, decisionStats,
   ACTS, FLOORS, TOOLS, RELICS, unlockedRelics, relicMods, scoreFor, beastAtState,
-  moverCells, keysHeld, motesDone,
+  moverCells, keysHeld, motesDone, hookTargetFor,
 } from './logic.js';
 import { createRenderer } from './render.js';
 import { sfx, setMusicOn, setSfxOn, isMusicOn, isSfxOn, setUrgent } from './audio.js';
@@ -22,7 +22,21 @@ const SAVE_KEY = 'fogharbor-progress-v1';
 let progress = { stars: {}, reduce: false, muted: false, musicMuted: false };
 try {
   const raw = localStorage.getItem(SAVE_KEY);
-  if (raw) progress = { ...progress, ...JSON.parse(raw) };
+  if (raw) {
+    const saved = JSON.parse(raw);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+      const stars = {};
+      if (saved.stars && typeof saved.stars === 'object' && !Array.isArray(saved.stars)) {
+        for (const [k, v] of Object.entries(saved.stars)) {
+          const idx = Number(k), n = Number(v);
+          if (Number.isInteger(idx) && idx >= 0 && idx < PARSED_LEVELS.length && Number.isFinite(n)) {
+            stars[idx] = Math.max(0, Math.min(3, Math.trunc(n)));
+          }
+        }
+      }
+      progress = { stars, reduce: !!saved.reduce, muted: !!saved.muted, musicMuted: !!saved.musicMuted };
+    }
+  }
 } catch { /* private mode: play without saving */ }
 function saveProgress() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(progress)); } catch { /* ignore */ }
@@ -43,6 +57,7 @@ let parTime = parTimeFor(optimal);
 let urgent = false, dangerCooldownUntil = 0;
 let hintDir = null, hintUntil = 0;
 let chalkCharges = 3, chalkMax = 3, chalkPoints = null, chalkUntil = 0;
+let chargesMax = {}; // per-tool starting charges (base 2 + relics), for honest pips
 let previewOn = true, intentOn = true;
 let shotMode = false, splitView = null; // screenshot staging: board + Route Math only
 let statsCache = { key: '', stats: null };
@@ -79,7 +94,9 @@ function resetAnim() {
   anim.raise.clear(); anim.gateOpen.clear();
   for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
     const c = level.tiles[y][x];
-    if (c === 'p' || c === 'f') anim.raise.set(x + ',' + y, isLit(level, x, y, state.a) ? 1 : 0);
+    if (c === 'p' || c === 'f') anim.raise.set(x + ',' + y,
+      isLit(level, x, y, state.a) ||
+      (state.lanternTurns > 0 && Math.abs(x - state.x) + Math.abs(y - state.y) <= 2) ? 1 : 0);
     if (c === 'g' || c === 'G') anim.gateOpen.set(x + ',' + y, (c === 'g') === (state.a % 2 === 0) ? 1 : 0);
   }
   anim.particles = []; anim.rings = []; anim.trauma = 0; anim.focus = null;
@@ -89,7 +106,9 @@ function resetAnim() {
 }
 
 function startLevel(idx, seed = null) {
+  if (seed === null) idx = Math.max(0, Math.min(PARSED_LEVELS.length - 1, Math.trunc(idx) || 0)); // corrupt idx never crashes
   if (seed !== null) {
+    seed = Number.isFinite(seed) ? Math.min(999999999, Math.max(1, Math.trunc(seed))) : 2026;
     endlessSeed = seed;
     levelIndex = -1;
     level = generateEndless(seed);
@@ -102,6 +121,7 @@ function startLevel(idx, seed = null) {
   }
   const mods = relicMods(progress);
   state = newGame(level, mods);
+  chargesMax = { ...state.charges };
   undoStack = [];
   elapsed = 0; timerRunning = false;
   parTime = Math.round(parTimeFor(optimal, level) * mods.parMult);
@@ -123,7 +143,9 @@ function startLevel(idx, seed = null) {
     : level.name;
   $('tip').innerHTML = `<b>${levelIndex >= 0
     ? `Floor ${level.floor + 1} ${level.floorName} · ${level.actName} · `
-    : ''}${level.name}${level.trial ? ' · TIDE TRIAL' : ''}</b> — ${level.tip}`;
+    : ''}${level.name}${level.trial ? ' · TIDE TRIAL' : ''}</b> — ${
+      (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 900)
+        ? level.tip.replace('(Space)', '(tap yourself)') : level.tip}`;
   renderRelicPanel();
   updateHud();
 }
@@ -133,7 +155,7 @@ function fmtTime(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function countBits(n) { let c = 0; while (n) { c += n & 1; n >>= 1; } return c; }
+function countBits(n) { let c = 0; n = Number.isFinite(n) ? Math.max(0, Math.trunc(n)) >>> 0 : 0; while (n) { c += n & 1; n >>>= 1; } return c; } // unsigned: a negative mask must not hang the HUD
 
 function updateHud() {
   $('steps').textContent = state.steps;
@@ -146,17 +168,26 @@ function updateHud() {
   $('beaconChip').style.display = level.beacons.length ? '' : 'none';
   const names = ['E →', 'SE ↘', 'S ↓', 'SW ↙', 'W ←', 'NW ↖', 'N ↑', 'NE ↗'];
   $('beamLabel').textContent = names[state.a];
-  $('btnUndo').disabled = undoStack.length === 0;
-  const sKey = [state.x, state.y, state.a, state.steps, state.shardMask, state.keyMask, state.openedMask, state.moteMask, state.crackedMask, state.moverPhase, state.freezeTurns].join('|');
+  $('btnUndo').disabled = undoStack.length === 0 || state.won;
+  // Charges/hits/won belong in the key: undo, then a tool instead of a
+  // step, can land on the same tile/angle/steps with different charges,
+  // and a stale cache would report the undone run's accounting.
+  const sKey = [levelIndex, endlessSeed, state.x, state.y, state.a, state.steps, state.hits, state.won, state.shardMask, state.beaconMask, state.keyMask, state.openedMask, state.moteMask, state.crackedMask, state.moverPhase, state.freezeTurns, state.anchored, state.lanternTurns, state.beastOffset,
+    state.charges?.anchor, state.charges?.lantern, state.charges?.whistle,
+    state.charges?.prism, state.charges?.bell, state.charges?.hook].join('|');
   if (statsCache.key !== sKey) statsCache = { key: sKey, stats: decisionStats(state, optimal) };
   const ds = statsCache.stats;
   $('dRemaining').innerHTML = ds.remaining === null ? '—' : `${ds.remaining}<small> steps</small>`;
-  $('dWait').innerHTML = ds.waitCost === null ? '—' : `+${Math.max(0, ds.waitCost)}<small> steps</small>`;
+  $('dWait').innerHTML = ds.waitCost === null ? '—'
+    : ds.waitCost < 0 ? `${ds.waitCost}<small> steps · saves</small>` : `+${ds.waitCost}<small> steps</small>`;
   $('dWait').className = 'v'; // FREE prints white: EXIT green is the only saturated focal
   $('dBeast').textContent = ds.beastDist === null ? 'NONE HERE'
     : ds.beastMovesHere ? 'HERE NEXT!' : `${ds.beastDist} tiles`;
   $('dBeast').className = 'v danger' + (ds.beastDist === null ? ' none' : '');
-  const gateWord = ds.gatesPresent
+  const gateWord = ds.anchored
+    ? (ds.gatesPresent ? `NEXT STEP: BEAM HELD · ${ds.gatesNext.toUpperCase()} GATE STAYS OPEN`
+      : 'NEXT STEP: BEAM HELD BY ANCHOR')
+    : ds.gatesPresent
     ? `NEXT STEP: ${ds.gatesNext.toUpperCase()} GATE OPENS`
     : `NEXT STEP: BEAM TURNS ${names[ds.beamNext].split(' ')[0]}`;
   const mechWord = ds.doorsTotal && ds.doorsOpen < ds.doorsTotal
@@ -176,14 +207,21 @@ function updateHud() {
   for (const [id, key] of [['anchorCharges','anchor'],['lanternCharges','lantern'],['whistleCharges','whistle'],
     ['prismCharges','prism'],['bellCharges','bell'],['hookCharges','hook']]) {
     const n = state.charges?.[key] ?? 0;
-    $(id).textContent = '●'.repeat(n) + '○'.repeat(Math.max(0, 2 - n));
+    const max = Math.max(n, chargesMax[key] ?? 2);
+    $(id).textContent = '●'.repeat(n) + '○'.repeat(Math.max(0, max - n));
   }
-  $('toolAnchor').disabled = !(state.charges?.anchor > 0);
+  // Disabled when the tool could only fizzle: no charge, already
+  // anchored, no beast to whistle at, nothing for the bell to still,
+  // no beacon in hook range with footing up. The hook check is the
+  // rule's own hookTargetFor, so the button never lies about a move.
+  const hookTarget = !!hookTargetFor(state);
+  $('toolAnchor').disabled = !(state.charges?.anchor > 0) || state.anchored;
   $('toolLantern').disabled = !(state.charges?.lantern > 0);
-  $('toolWhistle').disabled = !(state.charges?.whistle > 0);
+  $('toolWhistle').disabled = !(state.charges?.whistle > 0) || !level.beast;
   $('toolPrism').disabled = !(state.charges?.prism > 0);
-  $('toolBell').disabled = !(state.charges?.bell > 0);
-  $('toolHook').disabled = !(state.charges?.hook > 0);
+  $('toolBell').disabled = !(state.charges?.bell > 0)
+    || (!level.beast && !level.movers?.length);
+  $('toolHook').disabled = !(state.charges?.hook > 0) || !hookTarget;
   $('toolAnchor').classList.toggle('on', !!state.anchored);
   $('toolLantern').classList.toggle('on', state.lanternTurns > 0);
   $('toolBell').classList.toggle('on', state.freezeTurns > 0);
@@ -198,11 +236,18 @@ function updateHud() {
 // the keeper learns each beat. Gone once the first harbour is understood.
 function updateCoach() {
   const coach = $('coach');
-  const show = screen === 'play' && levelIndex === 0 && state.steps < 14 && !state.won;
+  const show = screen === 'play' && levelIndex === 0 && state.steps < 18 && !state.won;
   coach.classList.toggle('hidden', !show);
   if (!show) return;
   const moved = state.steps > 0;
   const done = shardsDone(state);
+  const touch = window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 900;
+  $('coach1').textContent = touch
+    ? '① Swipe or tap a tile — every step turns the beam 45°'
+    : '① Arrow keys / WASD — every step turns the beam 45°';
+  $('coach2').textContent = touch
+    ? '② Planks rise in the light · tap yourself to wait'
+    : '② Planks rise in the light · Space waits a turn';
   $('coach1').className = moved ? 'done' : 'on';
   $('coach2').className = !moved ? '' : done ? 'done' : 'on';
   $('coach3').className = done ? 'on' : '';
@@ -281,14 +326,21 @@ function doAction(action) {
     const tx = prev.x + (ACTIONS[action]?.[0] ?? 0);
     const ty = prev.y + (ACTIONS[action]?.[1] ?? 0);
     const c = level.tiles[ty]?.[tx];
-    if (tx === level.exit[0] && ty === level.exit[1] && !shardsDone(prev)) {
+    if (action === 'anchor' && prev.anchored) toast('Anchor already set — the beam holds for your next move');
+    else if (action === 'hook' && !(prev.charges?.hook > 0)) toast('No charges left for that tool this harbour');
+    else if (action === 'hook') toast('Moon Hook — no beacon within 5 tiles');
+    else if (action === 'whistle' && !level.beast) toast('No beast here — save the whistle');
+    else if (action === 'bell' && !level.beast && !level.movers.length) toast('Nothing to freeze here — save the bell');
+    else if (['anchor', 'lantern', 'whistle', 'prism', 'bell'].includes(action))
+      toast('No charges left for that tool this harbour');
+    else if (tx === level.exit[0] && ty === level.exit[1] && !shardsDone(prev)) {
       sfx.locked();
       toast('Locked — collect every lens shard first');
     } else if (c === 'p' || c === 'f') toast('Sunk in the fog — wait for the beam');
     else if (c === 'g' || c === 'G') { sfx.gate(); toast('Tide gate shut — it opens on the other angle'); }
     return;
   }
-  undoStack.push(prev);
+  undoStack.push({ state: prev, chalkCharges }); // undo also refunds chalk spent after
   if (undoStack.length > 400) undoStack.shift();
   state = r.state;
   timerRunning = true;
@@ -318,9 +370,10 @@ function doAction(action) {
   });
   // Beam sweeps one index forward (Prism sweeps it back).
   anim.beamFrom = anim.beamFloat;
-  anim.beamTo = state.a === prev.a ? anim.beamFloat
-    : action === 'prism' ? Math.ceil(anim.beamFloat) - 1
-    : Math.floor(anim.beamFloat) + 1;
+  // Logical target advances from the previous target, not from the
+  // animated float: rapid-fire actions cannot leave the beam wedge
+  // lagging a whole index behind the real angle once it settles.
+  anim.beamTo += action === 'prism' ? -1 : state.a === prev.a ? 0 : 1;
   anim.beamT = 0;
   const beast = beastAtState(state);
   if (beast) {
@@ -339,7 +392,9 @@ function doAction(action) {
       const was = isLit(level, x, y, prev.a), now = isLit(level, x, y, state.a);
       if (!was && now) { rose++; if (rose <= 6 && !progress.reduce) burst(x, y, 4, 'rgba(170,225,250,0.8)', 5, 30); }
       else if (was && !now) { sank++; if (sank <= 6 && !progress.reduce) burst(x, y, 2, 'rgba(140,190,220,0.55)', 4, 22); }
-    } else if (c === 'g' || c === 'G') gatesFlipped++;
+    } else if ((c === 'g' || c === 'G') && (prev.a % 2) !== (state.a % 2)) gatesFlipped++;
+    // Gates flip only on a parity change: an anchored/prism-held beam
+    // must not clank the gates on every step.
   }
   if (rose > 0) sfx.plankRise();
   if (sank > 0) sfx.plankSink();
@@ -400,12 +455,12 @@ function doAction(action) {
       sfx.shard(); burst(e.x, e.y, 28, '#ffe9b0', 12, 42);
       toast(motesDone(state) ? 'All motes ✧ — collector bonus!' : `Light mote ✧ ${countBits(state.moteMask)}/${level.motes.length}`);
     } else if (e.type === 'prism') {
-      sfx.beamTurn(); banner('PRISM LENS', 'THE BEAM TURNS BACK 45 DEGREES', 1500);
+      sfx.prism(); banner('PRISM LENS', 'THE BEAM TURNS BACK 45 DEGREES', 1500);
     } else if (e.type === 'bell') {
-      sfx.whistle(); ring(state.x, state.y, 16, '#cdd9f0');
+      sfx.bell(); ring(state.x, state.y, 16, '#cdd9f0');
       banner('STILLWATER BELL', 'BEAST AND DRIFT STONES FREEZE · 3 TURNS', 1600);
     } else if (e.type === 'hook') {
-      sfx.beacon(); burst(state.x, state.y, 30, '#cdd9f0', 20, 52); ring(state.x, state.y, 14, '#cdd9f0');
+      sfx.hook(); burst(state.x, state.y, 30, '#cdd9f0', 20, 52); ring(state.x, state.y, 14, '#cdd9f0');
       banner('MOON HOOK', 'GRAPPLED TO THE BEACON', 1500);
     } else if (e.type === 'win') {
       onWin();
@@ -415,10 +470,14 @@ function doAction(action) {
 }
 
 function doUndo() {
-  if (screen !== 'play' || undoStack.length === 0) return;
-  state = undoStack.pop();
+  // The win is locked once the door is reached: undoing during the
+  // fanfare would erase the escape after its stars were already saved.
+  if (screen !== 'play' || state.won || undoStack.length === 0) return;
+  const entry = undoStack.pop();
+  state = entry?.state ?? entry; // staging pushes bare states
+  if (Number.isFinite(entry?.chalkCharges)) chalkCharges = entry.chalkCharges;
   sfx.undo();
-  hintDir = null;
+  hintDir = null; chalkPoints = null; // chalk line belonged to the undone state
   const backDx = state.x - anim.keeperMotion.x;
   const backDy = state.y - anim.keeperMotion.y;
   retargetMotion(anim.keeperMotion, state.x, state.y, {
@@ -465,8 +524,8 @@ function doChalk() {
   banner(`CHALK ROUTE · ${route.total} TO DOOR`, 'GOLD LINE = NEXT 8 OPTIMAL STEPS', 2000);
   updateHud();
 }
-function togglePreview() { previewOn = !previewOn; sfx.click(); toast(`Beam Preview ${previewOn ? 'on — ghost beam = next angle' : 'off'}`); updateHud(); }
-function toggleIntent() { intentOn = !intentOn; sfx.click(); toast(`Beast Intent ${intentOn ? 'on — red arrow = next tile' : 'off'}`); updateHud(); }
+function togglePreview() { if (screen !== 'play' && screen !== 'pause') return; previewOn = !previewOn; sfx.click(); toast(`Beam Preview ${previewOn ? 'on — ghost beam = next angle' : 'off'}`); updateHud(); }
+function toggleIntent() { if (screen !== 'play' && screen !== 'pause') return; intentOn = !intentOn; sfx.click(); toast(`Beast Intent ${intentOn ? 'on — red arrow = next tile' : 'off'}`); updateHud(); }
 
 function unlockLine() {
   if (levelIndex === PARSED_LEVELS.length - 1)
@@ -475,12 +534,16 @@ function unlockLine() {
   return `NEXT SEED #${endlessSeed + 1} — SAME FOG RULES, NEW MAZE`;
 }
 
+let endlessPreviewCache = null;
 function endlessPreview() {
+  // Generating seed 2026 takes ~0.3s; the settlement card must not
+  // freeze on every win, so the rendered preview is built once.
+  if (endlessPreviewCache) return endlessPreviewCache;
   // Real generated endless harbour (seed 2026) rendered as an isometric
   // scene: raised wall blocks, plank bridges, lighthouse with beam wedge
   // and the green exit pillar — a place, not a pixel grid.
   const lv = generateEndless(2026);
-  const tw = 28.5, th = 14.25, ox = 178, oy = 54;
+  const tw = 56, th = 19, ox = 350, oy = 92;
   const iso = (x, y, z = 0) => [ox + (x - y) * tw / 2, oy + (x + y) * th / 2 - z];
   const pts = (arr) => arr.map(([a, b]) => `${a.toFixed(1)},${b.toFixed(1)}`).join(' ');
   const diamond = (x, y, z, fill) => {
@@ -493,15 +556,37 @@ function endlessPreview() {
       + `<polygon points="${pts([[cx + hw, cy], [cx, cy + hh], [cx, cy + hh + depth], [cx + hw, cy + depth]])}" fill="${right}"/>`
       + diamond(x, y, z, top);
   };
-  let body = `<rect width="356" height="196" fill="#0a2436"/>`;
+  let body = `<rect width="700" height="300" fill="#0a2436"/>`;
+  // Sky + water dressing so the preview is a place at night, matching
+  // the main scene: stars, moon, harbour silhouette, shimmer.
+  for (let i = 0; i < 42; i++) {
+    const sx = (i * 167) % 700, sy = (i * 53) % 92;
+    body += `<rect x="${sx}" y="${sy}" width="1.8" height="1.8" fill="rgba(220,235,255,${0.3 + (i % 5) * 0.12})"/>`;
+  }
+  body += `<circle cx="604" cy="38" r="19" fill="rgba(240,246,255,0.12)"/>`
+    + `<circle cx="604" cy="38" r="13" fill="rgba(235,242,250,0.85)"/>`
+    + `<circle cx="612" cy="33" r="11" fill="#0a2436"/>` // crescent, not a grey disc
+  // String lights sagging across the preview sky, like the real harbour.
+  for (let i = 0; i <= 16; i++) {
+    const lx2 = 30 + i * 40, ly2 = 26 + Math.sin(i / 16 * Math.PI) * 20;
+    body += `<circle cx="${lx2}" cy="${ly2.toFixed(1)}" r="2.6" fill="rgba(255,205,110,${0.45 + (i % 3) * 0.18})"/>`;
+  }
+  // Harbour silhouette behind the tiles. (This used to be a dead
+  // `+ <path>` expression after the loop: valid syntax, never appended,
+  // so the preview skyline silently never rendered.)
+  body += `<path d="M0 118 L70 96 L150 112 L250 92 L360 110 L470 94 L580 112 L700 98 L700 300 L0 300 Z" fill="rgba(9,34,50,0.65)"/>`;
+  for (let i = 0; i < 26; i++) {
+    const wx = (i * 211) % 680 + 8, wy = 196 + (i * 37) % 92;
+    body += `<line x1="${wx}" y1="${wy}" x2="${wx + 16 + (i % 4) * 7}" y2="${wy + 4}" stroke="rgba(150,205,230,${0.10 + (i % 4) * 0.05})" stroke-width="2.4" stroke-linecap="round"/>`;
+  }
   // Beam wedge from the lighthouse lamp, under the tiles it lights.
-  const [lx, ly] = iso(lv.light[0], lv.light[1], 44);
+  const [lx, ly] = iso(lv.light[0], lv.light[1], 82);
   const ang = 1 * Math.PI / 4;
   const wedge = [[lx, ly]];
   for (const da of [-0.42, 0, 0.42]) {
     const gx = lv.light[0] + Math.cos(ang + da) * lv.range * 0.55;
     const gy = lv.light[1] + Math.sin(ang + da) * lv.range * 0.55;
-    wedge.push(iso(gx, gy, 4));
+    wedge.push(iso(gx, gy, 8));
   }
   body += `<polygon points="${pts(wedge)}" fill="rgba(255,217,138,0.28)"/>`;
   const order = [];
@@ -510,22 +595,56 @@ function endlessPreview() {
   for (const [, x, y] of order) {
     const c = lv.tiles[y][x];
     if (c === '~') continue;
-    if (c === '#') body += block(x, y, 13, 15, '#4a6a80', '#22384a', '#2e4a5e');
-    else if (c === 'p' || c === 'f') body += block(x, y, 4, 5, '#a97c4c', '#5d4630', '#6e5439');
-    else if (c === 'g') body += block(x, y, 3, 8, '#3f7d72', '#274a44', '#315e56');
-    else if (c === 'G') body += block(x, y, 3, 8, '#a8895a', '#5e4c30', '#75603c');
-    else body += block(x, y, 5, 9, (x + y) % 2 ? '#c9b489' : '#b3a58d', '#3c4a52', '#4c5c64');
+    if (c === '#') body += block(x, y, 28, 32, '#5d7f96', '#22384a', '#2e4a5e');
+    else if (c === 'p' || c === 'f') body += block(x, y, 8, 10, '#c08d55', '#5d4630', '#6e5439');
+    else if (c === 'g') body += block(x, y, 6, 15, '#3f7d72', '#274a44', '#315e56');
+    else if (c === 'G') body += block(x, y, 6, 15, '#a8895a', '#5e4c30', '#75603c');
+    else body += block(x, y, 10, 17, (x + y) % 2 ? '#c9b489' : '#b3a58d', '#3c4a52', '#4c5c64');
   }
+  // Shards, beacons and the keeper himself: the same actors as play.
+  for (const [sx2, sy2] of lv.shards) {
+    const [px, py] = iso(sx2, sy2, 26);
+    body += `<polygon points="${px},${py - 11} ${px + 7},${py} ${px},${py + 11} ${px - 7},${py}" fill="#7de8ff"/>`;
+  }
+  for (const [bx2, by2] of lv.beacons) {
+    const [px, py] = iso(bx2, by2, 10);
+    body += `<rect x="${px - 3}" y="${py - 30}" width="6" height="30" fill="#4a3a28"/>`
+      + `<circle cx="${px}" cy="${py - 36}" r="13" fill="rgba(255,190,90,0.35)"/>`
+      + `<circle cx="${px}" cy="${py - 36}" r="6" fill="#ffd98a"/>`;
+  }
+  const [kx, ky] = iso(lv.start[0], lv.start[1], 10);
+  // Keeper at hero scale (1.7x about his boots): at 1x he was a speck
+  // next to the lighthouse and the preview had no human anchor.
+  body += `<g transform="translate(${kx} ${ky + 4}) scale(1.7) translate(${-kx} ${-(ky + 4)})">`
+    + `<ellipse cx="${kx}" cy="${ky + 4}" rx="13" ry="5" fill="rgba(4,12,20,0.5)"/>`
+    + `<polygon points="${kx - 9},${ky + 2} ${kx + 9},${ky + 2} ${kx + 5},${ky - 26} ${kx - 5},${ky - 26}" fill="#a9743c"/>`
+    + `<polygon points="${kx - 9},${ky + 2} ${kx - 2},${ky + 2} ${kx - 3},${ky - 26} ${kx - 5},${ky - 26}" fill="#8a5c2e"/>` // coat shade side
+    + `<rect x="${kx - 8}" y="${ky}" width="6" height="4" rx="1.5" fill="#2b2118"/>` // boots
+    + `<rect x="${kx + 2}" y="${ky}" width="6" height="4" rx="1.5" fill="#2b2118"/>`
+    + `<line x1="${kx + 4}" y1="${ky - 22}" x2="${kx + 13}" y2="${ky - 14}" stroke="#8a5c2e" stroke-width="4.5" stroke-linecap="round"/>` // arm to lantern
+    + `<polygon points="${kx - 6},${ky - 27} ${kx + 6},${ky - 27} ${kx + 2},${ky - 20} ${kx - 10},${ky - 21}" fill="#b04a3a"/>` // scarf
+    + `<circle cx="${kx}" cy="${ky - 33}" r="8" fill="#e8c39a"/>`
+    + `<polygon points="${kx - 5},${ky - 30} ${kx + 6},${ky - 30} ${kx + 1},${ky - 19}" fill="#e8e2d4"/>` // beard
+    + `<circle cx="${kx + 3}" cy="${ky - 34}" r="1.3" fill="#22303c"/>` // eye
+    + `<ellipse cx="${kx}" cy="${ky - 40}" rx="13" ry="4.5" fill="#2e4a5e"/>`
+    + `<rect x="${kx - 7}" y="${ky - 50}" width="14" height="11" rx="4" fill="#2e4a5e"/>`
+    + `<rect x="${kx - 7}" y="${ky - 42}" width="14" height="3" fill="#b04a3a"/>` // hat band
+    + `<circle cx="${kx + 15}" cy="${ky - 12}" r="12" fill="rgba(255,205,110,0.4)"/>`
+    + `<rect x="${kx + 10}" y="${ky - 18}" width="10" height="13" rx="2" fill="#ffd98a"/>`
+    + `<rect x="${kx + 10}" y="${ky - 18}" width="10" height="3" fill="#4a3a28"/></g>`;
   // Exit pillar + door.
-  const [ex, ey] = iso(lv.exit[0], lv.exit[1], 5);
-  body += `<rect x="${ex - 5}" y="${ey - 46}" width="10" height="46" fill="rgba(61,255,176,0.35)"/>`
-    + `<rect x="${ex - 4}" y="${ey - 14}" width="8" height="14" rx="4" fill="#3dffb0"/>`;
+  const [ex, ey] = iso(lv.exit[0], lv.exit[1], 10);
+  body += `<rect x="${ex - 14}" y="${ey - 104}" width="28" height="104" fill="rgba(61,255,176,0.35)"/>`
+    + `<rect x="${ex - 10}" y="${ey - 34}" width="20" height="34" rx="10" fill="#3dffb0"/>`
+    + `<rect x="${ex - 10}" y="${ey - 34}" width="20" height="34" rx="10" fill="none" stroke="#0d7a52" stroke-width="2"/>`;
   // Lighthouse: striped tower + lamp glow.
-  body += `<polygon points="${pts([[lx - 7, ly + 40], [lx + 7, ly + 40], [lx + 4.5, ly + 6], [lx - 4.5, ly + 6]])}" fill="#e8e2d4"/>`
-    + `<polygon points="${pts([[lx - 6.2, ly + 30], [lx + 6.2, ly + 30], [lx + 5.6, ly + 20], [lx - 5.6, ly + 20]])}" fill="#c64b3a"/>`
-    + `<circle cx="${lx}" cy="${ly}" r="13" fill="rgba(255,217,138,0.35)"/>`
-    + `<circle cx="${lx}" cy="${ly}" r="4.5" fill="#ffd98a"/>`;
-  return `<svg viewBox="0 0 356 196" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${body}</svg><div class="cap">ENDLESS HARBOUR \u00b7 SEED 2026 \u00b7 BFS-VERIFIED</div>`;
+  body += `<polygon points="${pts([[lx - 13, ly + 74], [lx + 13, ly + 74], [lx + 8, ly + 10], [lx - 8, ly + 10]])}" fill="#e8e2d4"/>`
+    + `<polygon points="${pts([[lx - 11.5, ly + 56], [lx + 11.5, ly + 56], [lx + 10, ly + 38], [lx - 10, ly + 38]])}" fill="#c64b3a"/>`
+    + `<polygon points="${pts([[lx - 10, ly + 30], [lx + 10, ly + 30], [lx + 8.5, ly + 16], [lx - 8.5, ly + 16]])}" fill="#c64b3a"/>`
+    + `<circle cx="${lx}" cy="${ly}" r="24" fill="rgba(255,217,138,0.35)"/>`
+    + `<circle cx="${lx}" cy="${ly}" r="8" fill="#ffd98a"/>`;
+  endlessPreviewCache = `<svg viewBox="88 -2 524 278" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${body}</svg><div class="cap">ENDLESS HARBOUR \u00b7 SEED 2026 \u00b7 BFS-VERIFIED</div>`;
+  return endlessPreviewCache;
 }
 function winTitleFor() {
   const lit = countBits(state.beaconMask), total = level.beacons.length;
@@ -540,11 +659,11 @@ function onWin() {
   $('timerChip').classList.remove('urgent');
   $('toast').classList.remove('show');
   sfx.win();
-  banner(countBits(state.beaconMask) === level.beacons.length && level.beacons.length ? 'HARBOUR LIT!' : 'DOOR OPEN \u2014 ESCAPED', '★ ★ ★', 3000);
+  const stars = starsFor(state, optimal);
+  banner(countBits(state.beaconMask) === level.beacons.length && level.beacons.length ? 'HARBOUR LIT!' : 'DOOR OPEN \u2014 ESCAPED', '★ '.repeat(stars) + '☆ '.repeat(3 - stars), 3000);
   burst(level.exit[0], level.exit[1], 34, '#ffd98a', 42, 80);
   burst(level.exit[0], level.exit[1], 34, '#7de8ff', 26, 62);
   ring(level.exit[0], level.exit[1], 12, '#ffd98a');
-  const stars = starsFor(state, optimal);
   if (levelIndex >= 0) {
     const before = new Set(unlockedRelics(progress).map((r) => r.id));
     const prevBest = progress.stars[levelIndex] || 0;
@@ -554,7 +673,8 @@ function onWin() {
     if (fresh.length) setTimeout(() => { sfx.relic(); toast(`Relic earned: ${fresh.map((r) => r.icon + ' ' + r.name).join(' · ')}`, 4200); }, 1400);
   }
   setTimeout(() => {
-    if (!state.won) return;
+    if (!state.won || screen === 'menu') return; // left during the fanfare: no overlay ambush
+    $('pauseOverlay').classList.add('hidden');
     screen = 'win';
     $('winTitle').textContent = winTitleFor();
     $('winStars').innerHTML = [1, 2, 3].map((i) =>
@@ -578,9 +698,22 @@ function onWin() {
 }
 
 function setWinWhy() {
-  const icons = ['✓', '✦', '✧', '★'];
-  $('winWhy').innerHTML = starBreakdown(state, optimal).label
-    .split(' · ').map((part, i) => `<span>${icons[Math.min(i, 3)]} ${part}</span>`).join('');
+  // Three explicit star rows — escape / route / beacons — so the
+  // settlement explains itself without decoding compressed pills.
+  const b = starBreakdown(state, optimal);
+  const row = (got, text) =>
+    `<span class="${got ? 'got' : 'missed'}">${got ? '★' : '☆'} ${text}</span>`;
+  $('winWhy').innerHTML =
+    row(state.won, 'ESCAPE — door reached')
+    + row(b.routeStar, optimal
+      ? `ROUTE — ${state.steps}/${optimal} steps${b.routeStar ? '' : ' (over par)'}`
+      : 'ROUTE — no par set')
+    + row(b.beaconStar, b.total
+      ? `BEACONS — ${b.lit}/${b.total} lit${b.beaconStar ? '' : `, all ${b.total} for the third star`}`
+      : 'BEACONS — none here')
+    + (b.motesTotal
+      ? `<span class="${b.collector ? 'got' : 'missed'}">✧ MOTES — ${b.motes}/${b.motesTotal} collected</span>`
+      : '');
 }
 
 function onTimeout() {
@@ -603,7 +736,7 @@ function renderRelicPanel() {
     ? `<span class="relicBig" aria-hidden="true">${latest.icon}</span><span class="relicText">`
       + `<span style="color:var(--gold);letter-spacing:.12em;font-size:11px;">★ RELIC EARNED · ${earned.length}/${RELICS.length} EQUIPPED</span><br>`
       + `<b>${latest.name}</b> — ${latest.effect}`
-      + `<div style="color:var(--dim);font-size:11.5px;">9 keeper tools ride along: anchor · lantern · whistle · prism · bell · hook</div></span>`
+      + `<div style="color:var(--dim);font-size:11.5px;">9 tools: chalk · preview · intent · anchor · lantern · whistle · prism · bell · hook</div></span>`
     : 'Clear harbours to earn relics';
 }
 
@@ -653,7 +786,13 @@ function buildMenu() {
       '>': '#7fb6d9', '<': '#7fb6d9', '^': '#7fb6d9', v: '#7fb6d9' };
     const rects = lv.tiles.map((row, y) => row.map((c, x) =>
       `<rect x="${x * 3}" y="${y * 3}" width="2.6" height="2.6" fill="${cell[c] || '#33566e'}"/>`).join('')).join('');
-    const exitDot = `<rect x="${lv.exit[0] * 3}" y="${lv.exit[1] * 3}" width="2.6" height="2.6" fill="#3dffb0"/>`;
+    const exitDot = `<rect x="${lv.exit[0] * 3 - 0.4}" y="${lv.exit[1] * 3 - 0.4}" width="3.4" height="3.4" fill="#3dffb0" stroke="#06281a" stroke-width="0.5"/>`;
+    const markers = [
+      `<circle cx="${lv.start[0] * 3 + 1.3}" cy="${lv.start[1] * 3 + 1.3}" r="1.7" fill="#ffffff" stroke="#123" stroke-width="0.5"/>`,
+      ...lv.shards.map(([sx, sy]) => `<path d="M ${sx * 3 + 1.3} ${sy * 3 - 0.4} L ${sx * 3 + 3} ${sy * 3 + 1.3} L ${sx * 3 + 1.3} ${sy * 3 + 3} L ${sx * 3 - 0.4} ${sy * 3 + 1.3} Z" fill="#ffd98a"/>`),
+      ...lv.beacons.map(([bx, by]) => `<circle cx="${bx * 3 + 1.3}" cy="${by * 3 + 1.3}" r="1.5" fill="#ff9d5c"/>`),
+      ...(lv.beast ? [`<circle cx="${lv.beast.path[0][0] * 3 + 1.3}" cy="${lv.beast.path[0][1] * 3 + 1.3}" r="1.8" fill="#c084fc" stroke="#2a1240" stroke-width="0.5"/>`] : []),
+    ].join('');
     const flat = lv.tiles.flat().join('');
     const mech = [lv.keys.length ? '⚿ key door' : '', lv.portals.length ? '☾ moon gate' : '',
       lv.movers.length ? '▦ drift stone' : '', lv.motes.length ? `✧ ${lv.motes.length} motes` : '',
@@ -661,7 +800,7 @@ function buildMenu() {
       /[><^v]/.test(flat) ? '≋ current' : '', flat.includes('x') ? '✕ cracked' : '',
       /[gG]/.test(flat) ? '⇄ gates' : '', flat.includes('f') ? '◌ fog' : ''].filter(Boolean).slice(0, 2).join(' · ');
     btn.innerHTML = `<span class="stars">${'★'.repeat(st)}<span class="off">${'★'.repeat(3 - st)}</span></span>
-      <svg class="thumb" preserveAspectRatio="xMidYMid slice" viewBox="0 0 ${lv.w * 3} ${lv.h * 3}" aria-hidden="true">${rects}${exitDot}</svg>
+      <svg class="thumb" preserveAspectRatio="xMidYMid slice" viewBox="0 0 ${lv.w * 3} ${lv.h * 3}" aria-hidden="true">${rects}${markers}${exitDot}</svg>
       <span class="num">FLOOR ${lv.floor + 1} · CHAMBER ${lv.chamber}/4 · LEVEL ${i + 1}</span>
       <span class="nm">${lv.name}</span>
       <span class="mech">${mech}</span>`;
@@ -679,7 +818,7 @@ function buildMenu() {
   const needOf = (r) => r.need.stars ? `★ ${r.need.stars}` : `clear ${r.need.cleared} harbours`;
   $('relicGrid').innerHTML = RELICS.map((r) => {
     const got = earnedIds.has(r.id);
-    return `<div class="relic${got ? '' : ' locked'}" title="${r.name} — ${got ? r.effect : 'Locked · ' + needOf(r)}">${r.icon}${got ? `<small>${r.name}</small>` : ''}</div>`;
+    return `<div class="relic${got ? '' : ' locked'}" title="${r.name} — ${got ? r.effect : 'Locked · ' + needOf(r)}">${r.icon}<small>${r.name}</small>${got ? '' : `<small class="need">${needOf(r)}</small>`}</div>`;
   }).join('')
     + `<div class="relicDetail">${latest ? `★ Latest: ${latest.icon} ${latest.name} — ${latest.effect}` : 'No relics yet — clear harbours to earn them'}`
     + (nextLocked ? ` <span>· Next: ${nextLocked.icon} ${nextLocked.name} (${needOf(nextLocked)})</span>` : '')
@@ -692,6 +831,11 @@ function buildMenu() {
 
 function showMenu() {
   screen = 'menu';
+  // Leaving mid-urgency (pause -> menu in the final 10%) must not
+  // carry the urgent styling/music into the atlas.
+  urgent = false; setUrgent(false); timerRunning = false;
+  document.body.classList.remove('urgent', 'urgent-reduce');
+  $('timerChip').classList.remove('urgent');
   buildMenu();
   $('menuOverlay').classList.remove('hidden');
   $('pauseOverlay').classList.add('hidden');
@@ -756,6 +900,9 @@ function update(dt) {
     elapsed += dt;
     const ts = timeState(elapsed, parTime);
     $('timer').textContent = fmtTime(Math.ceil(ts.remaining));
+    // Score decays with elapsed time, so Route Math must tick with the
+    // clock instead of only refreshing after the next action.
+    $('dScore').textContent = scoreFor(state, optimal, elapsed).toLocaleString('en-US');
     if (ts.urgent && !urgent) {
       urgent = true;
       setUrgent(true);
@@ -798,7 +945,9 @@ function update(dt) {
   const rate = progress.reduce ? 14 : 3.4;
   for (const [key, v] of anim.raise) {
     const [x, y] = key.split(',').map(Number);
-    const target = isLit(level, x, y, state.a) ? 1 : 0;
+    const lanternHeld = state.lanternTurns > 0 &&
+      Math.abs(x - state.x) + Math.abs(y - state.y) <= 2;
+    const target = isLit(level, x, y, state.a) || lanternHeld ? 1 : 0;
     anim.raise.set(key, v + Math.sign(target - v) * Math.min(Math.abs(target - v), dt * rate));
   }
   for (const [key, v] of anim.gateOpen) {
@@ -842,11 +991,10 @@ function draw() {
 }
 
 function frame(now) {
-  const dt = Math.min(0.05, (now - lastNow) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - lastNow) / 1000 || 0));
   lastNow = now;
-  update(dt);
-  draw();
-  requestAnimationFrame(frame);
+  try { update(dt); draw(); }
+  finally { requestAnimationFrame(frame); } // one bad frame never freezes the harbour
 }
 
 // --- Input --------------------------------------------------------------------
@@ -856,12 +1004,30 @@ const KEYMAP = {
   Space: 'wait',
 };
 window.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
-  if (KEYMAP[e.code]) {
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+  // Browser/OS shortcuts (Ctrl+R, Cmd+Z, Alt+arrows) are not game input.
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  // Held Enter on a focused button natively re-clicks it: that would
+  // burn tool charges / chalk / undo repeatedly, same as held keys.
+  if (e.code === 'Enter' && e.repeat && e.target.tagName === 'BUTTON') {
+    e.preventDefault();
+    return;
+  }
+  if (Object.hasOwn(KEYMAP, e.code) && screen === 'play') {
+    // Only hijack movement/Space during play: on menu/win/pause
+    // overlays Space must still activate the focused button.
     e.preventDefault();
     if (!e.repeat || KEYMAP[e.code] !== 'wait') doAction(KEYMAP[e.code]);
+  } else if (e.repeat) {
+    // Held keys must not burn tool charges, chalk, or undo the whole run.
+    return;
   } else if (e.code === 'KeyZ' || e.code === 'Backspace') { e.preventDefault(); doUndo(); }
-  else if (e.code === 'KeyR') { if (screen === 'play') startLevel(levelIndex, endlessSeed); }
+  else if (e.code === 'KeyR') {
+    // Restart works from pause / timeout / win too, not only mid-play:
+    // those screens all offer a retry button, so R should match it.
+    if (screen !== 'menu') startLevel(levelIndex, endlessSeed);
+  }
   else if (e.code === 'KeyH') doHint();
   else if (e.code === 'KeyC') doChalk();
   else if (e.code === 'KeyB') togglePreview();
@@ -888,13 +1054,20 @@ function togglePause() {
 
 let pointerStart = null;
 canvas.addEventListener('pointerdown', (e) => {
-  pointerStart = [e.clientX, e.clientY, performance.now()];
+  // Only the primary pointer's main button moves the keeper: a
+  // right-click tap or a second finger must not step him.
+  if (!e.isPrimary || e.button !== 0) return;
+  pointerStart = [e.clientX, e.clientY, performance.now(), e.pointerId];
 });
+// A cancelled pointer (touch interrupted, OS gesture) must not leave a
+// stale start point for the next pointerup to swipe from.
+canvas.addEventListener('pointercancel', () => { pointerStart = null; });
 canvas.addEventListener('pointerup', (e) => {
-  if (!pointerStart || screen !== 'play') return;
+  if (!pointerStart || e.pointerId !== pointerStart[3]) return;
   const dx = e.clientX - pointerStart[0];
   const dy = e.clientY - pointerStart[1];
-  pointerStart = null;
+  pointerStart = null; // cleared even if the screen changed mid-press
+  if (screen !== 'play') return;
   if (Math.hypot(dx, dy) > 26) {
     // Swipe: pick the grid direction whose iso screen vector matches best.
     const dirs = { E: [1, 0.5], S: [-1, 0.5], W: [-1, -0.5], N: [1, -0.5] };
@@ -915,9 +1088,9 @@ canvas.addEventListener('pointerup', (e) => {
     doAction(ddx === 1 ? 'E' : ddx === -1 ? 'W' : ddy === 1 ? 'S' : 'N');
   } else {
     // Clicking a farther tile: step toward it if that step is legal.
-    const horiz = ddx > 0 ? 'E' : 'W';
-    const vert = ddy > 0 ? 'S' : 'N';
-    const order = Math.abs(ddx) >= Math.abs(ddy) ? [horiz, vert] : [vert, horiz];
+    const horiz = ddx > 0 ? 'E' : ddx < 0 ? 'W' : null;
+    const vert = ddy > 0 ? 'S' : ddy < 0 ? 'N' : null;
+    const order = (Math.abs(ddx) >= Math.abs(ddy) ? [horiz, vert] : [vert, horiz]).filter(Boolean);
     for (const action of order) {
       const [ax, ay] = ACTIONS[action];
       if (step(state, action)) { doAction(action); return; }
@@ -952,12 +1125,13 @@ $('btnTimeoutMenu').addEventListener('click', showMenu);
 $('btnReplay').addEventListener('click', () => startLevel(levelIndex, endlessSeed));
 $('btnNext').addEventListener('click', () => {
   sfx.click();
-  if (levelIndex === -1) startLevel(-1, endlessSeed + 1);
+  if (levelIndex === -1) startLevel(-1, endlessSeed >= 999999999 ? 1 : endlessSeed + 1);
   else if (levelIndex >= PARSED_LEVELS.length - 1) startLevel(-1, 2026);
   else startLevel(levelIndex + 1);
 });
 $('btnEndless').addEventListener('click', () => {
-  const seed = Math.max(1, Math.floor(Number($('seedInput').value) || 1));
+  const seed = Math.min(999999999, Math.max(1, Math.floor(Number($('seedInput').value) || 1)));
+  $('seedInput').value = seed; // show the seed actually sailed, not the raw typing
   sfx.unlock(); sfx.click();
   startLevel(-1, seed);
 });
@@ -1013,7 +1187,7 @@ function stageShot(kind, seed) {
     for (const action of route.slice(0, limit)) {
       const r = step(state, action);
       if (!r) break;
-      undoStack.push(state);
+      undoStack.push({ state, chalkCharges });
       state = r.state;
     }
     elapsed = Math.min(parTime * 0.55, 24 + Math.min(route.length, limit) * 1.6);
@@ -1040,13 +1214,15 @@ function stageShot(kind, seed) {
   };
   if (kind === 'cover') {
     startLevel(18); // Sunken Market: keeper, beast and open EXIT separated
-    playRoute(1);
-    stageWalk(hint(state));
-    doChalk(); // no banner: EXIT pillar + Route Math carry the frame
-    chalkUntil = performance.now() + 60000;
-    // Compress the night sky: board, keeper and door own the frame.
+    // Stop at step 31 of the real route: keeper (9,8), beast (13,9),
+    // EXIT (15,7) form a wide triangle instead of one bottom-centre
+    // cluster, with every shard in hand and the door already open.
+    playRoute(1, 31);
+    anim.gaitAmp = 0.85; anim.frozen = true; // mid-stride, three actors apart
+    // No chalk numbers on the cover: keeper, beast and EXIT are the
+    // three actors; Route Math carries the decision accounting.
     previewOn = false; updateHud(); // no SINKS labels competing with EXIT
-    anim.focus = { x: 10, y: 5.2, zoom: 0.88, fx: 0.44, fy: 0.57 };
+    anim.focus = { x: 10.6, y: 5.4, zoom: 0.99, fx: 0.43, fy: 0.65 }; // subject fills frame, lamp whole, EXIT pill above door
   } else if (kind === 'map') {
     stageCampaignProgress(72); // same save as reward: Floor 19, 16/24 relics
     startLevel(72);
@@ -1064,18 +1240,20 @@ function stageShot(kind, seed) {
     // True before/after split: left half is this exact board now, right
     // half is the same board one step later (beam +45 degrees, planks sink,
     // gates swap). Same keeper, same camera — only time moves.
-    const mapsFor = (a) => {
+    const mapsFor = (a, lanternTurns) => {
       const raise = new Map(), gateOpen = new Map();
       for (let y = 0; y < level.h; y++) for (let x = 0; x < level.w; x++) {
         const c = level.tiles[y][x];
-        if (c === 'p' || c === 'f') raise.set(x + ',' + y, isLit(level, x, y, a) ? 1 : 0);
+        if (c === 'p' || c === 'f') raise.set(x + ',' + y,
+          isLit(level, x, y, a) ||
+          (lanternTurns > 0 && Math.abs(x - state.x) + Math.abs(y - state.y) <= 2) ? 1 : 0);
         if (c === 'g' || c === 'G') gateOpen.set(x + ',' + y, (c === 'g') === (a % 2 === 0) ? 1 : 0);
       }
       return { raise, gateOpen };
     };
-    const nextA = (state.a + 1) % 8;
-    splitView = { nextA, ...mapsFor(nextA) };
-    anim.focus = { x: 13, y: 8, zoom: 0.77 }; // close-up: keeper, beast, key door, exit whole
+    const nextA = state.anchored ? state.a : (state.a + 1) % 8;
+    splitView = { nextA, ...mapsFor(nextA, Math.max(0, state.lanternTurns - 1)) };
+    anim.focus = { x: 12.6, y: 7.2, zoom: 1.21, fy: 0.56 }; // close-up fills frame, less empty water
     anim.frozen = true;
   } else if (kind === 'settle') {
     progress.stars = Object.fromEntries(PARSED_LEVELS.map((_, i) => [i, i < 123 ? 3 : 0]));
@@ -1102,7 +1280,7 @@ function stageShot(kind, seed) {
     $('winScore').textContent = scoreFor(state, optimal, elapsed).toLocaleString('en-US');
     document.body.classList.add('settled');
     $('winOverlay').classList.remove('hidden');
-    anim.focus = { x: level.exit[0] - 5, y: level.exit[1] + 1, zoom: 1.0, fx: 0.70, fy: 0.56 }; // keeper + EXIT right
+    anim.focus = { x: level.exit[0] - 5, y: level.exit[1] + 1, zoom: 1.0, fx: 0.76, fy: 0.56 }; // keeper + EXIT right
     anim.frozen = true;
   } else if (kind === 'crossed') {
     startLevel(9); // Crossed Beams: twin beams + tide gates + fog planks
@@ -1131,10 +1309,11 @@ renderer.resize();
 syncToggles();
 const params = new URLSearchParams(location.search);
 const shot = params.get('shot');
-if (shot) {
+const KNOWN_SHOTS = ['cover', 'map', 'reward', 'settle', 'crossed', 'endless', 'urgent', 'levels'];
+if (shot && KNOWN_SHOTS.includes(shot)) {
   stageShot(shot, Number(params.get('seed')) || null);
 } else if (params.get('level')) {
-  startLevel(Math.min(PARSED_LEVELS.length - 1, Math.max(0, Number(params.get('level')) - 1)));
+  const lv = Number(params.get('level')); startLevel(Number.isFinite(lv) ? Math.min(PARSED_LEVELS.length - 1, Math.max(0, Math.trunc(lv) - 1)) : 0);
 } else if (params.get('seed')) {
   startLevel(-1, Number(params.get('seed')));
 } else {
