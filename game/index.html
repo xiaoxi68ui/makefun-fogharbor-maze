@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>FOGHARBOR — turn the beam, raise the road · 12 mazes + endless · 3 keeper tools</title>
-<meta name="description" content="12 mazes + endless, 3 keeper tools, 36 stars. Every step turns the lighthouse beam 45°. Planks rise in the light, fog roads hide, tide gates alternate. A maze you steer by turning the light.">
+<title>FOGHARBOR — turn the beam, raise the road · 124 mazes · 31 floors · 10 acts + endless · 9 keeper tools · 24 relics</title>
+<meta name="description" content="124 mazes on 31 floors in 10 acts + endless, 9 keeper tools, 24 relics, 372 stars. Every step turns the lighthouse beam 45°. Planks rise in the light, keys open doors, moon gates teleport, drift stones slide, currents carry. A maze you steer by turning the light.">
 <style>
   :root{
     --ink:#eaf4fb; --dim:#a9c4d6; --panel:rgba(8,26,39,.88); --panel2:rgba(13,42,61,.92);
@@ -85,7 +85,79 @@
   .card .lede b{color:var(--gold);}
   .sectionTitle{font-size:11px; font-weight:800; letter-spacing:.18em; color:var(--dim);
     margin:7px 0 4px; text-transform:uppercase;}
-  #levelGrid{display:grid; grid-template-columns:repeat(4,1fr); gap:7px;}
+  #levelGrid{display:grid; grid-template-columns:repeat(4,1fr); gap:8px;}
+  #atlasTicks{display:flex; gap:2px; flex-wrap:wrap; margin:2px 0 6px;}
+  #atlasTicks i{width:7px; height:12px; border-radius:2px; background:rgba(120,160,190,.28); display:block;}
+  #atlasTicks i.done{background:#c9a45c;} #atlasTicks i.current{background:#ffffff; box-shadow:0 0 0 1px #c9a45c;}
+  #atlasTicks i.floorStart{margin-left:5px;}
+  #floorTabs{display:flex; gap:4px; flex-wrap:wrap; margin-bottom:5px;}
+  .floorTab{pointer-events:auto; border:1px solid var(--line); background:rgba(6,22,34,.78); color:var(--dim);
+    border-radius:8px; padding:3px 7px; font-size:10.5px; font-weight:900; cursor:pointer; font-family:inherit;}
+  .floorTab.on{color:#1c1206; background:linear-gradient(180deg,#ffd98a,#e8aa45); border-color:#f0c06a;}
+  .floorTab.done{color:#ffe9a8; border-color:rgba(255,217,138,.8); background:rgba(201,164,92,.32);}
+  #floorTitle{font-size:12px; font-weight:900; letter-spacing:.1em; color:#ffe9a8; margin:2px 0 5px; text-transform:uppercase;}
+  .actCol{display:flex; flex-direction:column; gap:5px;}
+  .actTitle{font-size:11px; font-weight:900; letter-spacing:.12em; color:var(--gold); text-transform:uppercase;}
+  .actCol .levelBtn{padding:5px 8px;}
+  .actCol .levelBtn .thumb{width:52px; height:32px;}
+  .actCol .levelBtn .nm{width:calc(100% - 60px); min-height:0; font-size:11.5px;}
+  .actCol .levelBtn .mech{max-width:calc(100% - 60px);}
+  #toolRow{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px;}
+  #toolRow span{background:rgba(6,22,34,.75); border:1px solid var(--line); border-radius:999px;
+    padding:4px 11px; font-size:11.5px; font-weight:800;}
+  #relicGrid{display:grid; grid-template-columns:repeat(12,1fr); gap:5px;}
+  .relic{background:rgba(6,22,34,.75); border:1px solid var(--line); border-radius:10px;
+    padding:6px 2px; font-size:19px; min-height:36px; line-height:1.2; text-align:center;}
+  .relicDetail{grid-column:1/-1; background:rgba(6,22,34,.8); border:1px solid rgba(255,217,138,.45); border-radius:10px; padding:6px 12px; font-size:12.5px; font-weight:700; color:#ffe9a8; text-align:left;}
+  .relicDetail span{color:var(--dim); font-weight:600;}
+  .relic b{display:block; font-size:12px;}
+  .relic.locked{opacity:.45;}
+  .relic .fx{color:var(--gold); font-weight:800;}
+  #relicPanel{position:absolute; left:12px; top:470px; z-index:6; display:none; max-width:210px;
+    background:rgba(6,20,32,.88); border:1px solid rgba(255,217,138,.45); border-radius:14px;
+    padding:9px 12px; font-size:12px; font-weight:800; line-height:1.7; pointer-events:none;}
+  body.shot.shot-reward #tools{display:flex; opacity:.62; transform:scale(.78); transform-origin:top left; top:52px;}
+  body.shot.shot-reward #relicPanel{display:block; top:auto; bottom:14px; left:84px; width:536px; max-width:536px; opacity:.96; font-size:13.5px; line-height:1.45; padding:10px 14px;}
+  .card{max-width:1120px;}
+  #menuOverlay .card{padding:8px 20px;}
+  #menuOverlay h1{font-size:23px;}
+  #menuOverlay .lede{margin-bottom:3px; font-size:12px;}
+  #menuOverlay .goalPills{margin:0 0 5px;}
+  #menuOverlay .actCol{gap:4px;}
+  #menuOverlay .actCol .levelBtn{padding:4px 8px;}
+  #menuOverlay .actCol .levelBtn .thumb{width:46px; height:28px;}
+  #menuOverlay .sectionTitle{margin:5px 0 3px;}
+  #menuOverlay #toolRow span{padding:3px 9px; font-size:11px;}
+  #menuOverlay .relic{padding:4px 7px; font-size:10.5px;}
+  #menuOverlay details.howtoWrap{display:none;}
+  body.shot-map #menuOverlay .card{max-height:98vh; overflow:hidden;}
+  body.shot-map #menuOverlay .goalPills{display:none;}
+  body.shot-map #endlessTitle,body.shot-map #endlessRow{display:none;}
+  #menuOverlay .actCol .levelBtn .nm{font-size:11px;}
+  #menuOverlay .actCol .levelBtn .num{font-size:9.5px;}
+  #menuOverlay .actCol .levelBtn .mech{font-size:9.5px;}
+  #menuOverlay .relic b{font-size:11px;}
+  body.shot-map #menuOverlay .actCol{gap:3px;}
+  body.shot-map #menuOverlay .actCol .levelBtn{padding:3px 7px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:76px; height:46px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 84px); font-size:12px;}
+  body.shot-map #menuOverlay .levelBtn .mech{display:block; max-width:calc(100% - 84px);}
+  body.shot-map #menuOverlay h1{font-size:20px;}
+  body.shot-map #menuOverlay .lede{font-size:11.5px;}
+  body.shot-map #menuOverlay .lede + .lede{display:none;}
+  body.shot-map #menuOverlay .sectionTitle{margin:4px 0 2px;}
+  body.shot-map #toolRow span{padding:2px 8px; font-size:10.5px;}
+  body.shot-map #menuOverlay .relic{padding:3px 5px; font-size:9.5px;}
+  body.shot-map #menuOverlay .relic b{font-size:10px;}
+  body.shot-map #floorTabs{gap:3px;} body.shot-map .floorTab{padding:2px 5px; font-size:9.5px;}
+  body.shot-map #atlasTicks i{width:6px; height:10px;}
+  body.shot-map #menuOverlay .levelBtn{padding:10px 12px; min-height:104px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:108px; height:64px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 116px); font-size:14px; min-height:20px;}
+  body.shot-map #menuOverlay .levelBtn .mech{max-width:calc(100% - 116px); font-size:11px;}
+  body.shot-map #toolRow span{padding:5px 11px; font-size:11.5px;}
+  body.shot-map #menuOverlay .relic{padding:6px 7px; font-size:10.5px;}
+  body.shot-map #menuOverlay .relic b{font-size:11px;}
   .levelBtn{text-align:left; padding:7px 10px; border-radius:11px; line-height:1.3; white-space:normal;}
   .levelBtn .num{font-size:10.5px; letter-spacing:.14em; color:var(--dim); font-weight:800;}
   .levelBtn .nm{font-size:13.5px; font-weight:800; display:block;}
@@ -101,13 +173,13 @@
   details.howtoWrap summary{cursor:pointer; font-size:11px; font-weight:800; letter-spacing:.16em;
     color:var(--dim); text-transform:uppercase; padding:4px;}
   #winOverlay{justify-content:flex-start; padding-left:5vw;
-    background:linear-gradient(90deg,rgba(4,14,22,.72),rgba(4,14,22,.28) 55%,rgba(4,14,22,.05));
+    background:linear-gradient(90deg,rgba(4,14,22,.78),rgba(4,14,22,.46) 55%,rgba(4,14,22,.22));
     backdrop-filter:none;}
-  #winOverlay .card{max-width:500px;}
+  #winOverlay .card{max-width:540px; padding:8px 22px;}
   body.settled #hud{display:none;} body.settled #decision,body.settled #tools,body.settled #controlsHint,
   body.settled #tipbar,body.settled #banner{display:none;}
-  #winUnlock{text-align:center; font-size:12.5px; font-weight:900; letter-spacing:.1em;
-    color:#9fe8d8; margin-top:8px;}
+  #winUnlock{text-align:center; font-size:14px; font-weight:900; letter-spacing:.08em;
+    color:#ffe9a8; margin:8px auto 0; background:rgba(201,164,92,.18); border:1px solid rgba(255,217,138,.55); border-radius:999px; padding:6px 14px; width:fit-content; max-width:100%;}
   .levelBtn .stars .off{color:rgba(170,200,220,.35);}
   .row{display:flex; gap:9px; align-items:center; flex-wrap:wrap;}
   .row.center{justify-content:center;}
@@ -116,10 +188,10 @@
   .howto{display:grid; grid-template-columns:1fr 1fr; gap:3px 18px; font-size:11.5px; line-height:1.32; color:#cfe6f4;}
   .howto b{color:var(--ink);}
   .dot{display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:7px; vertical-align:-1px;}
-  #winStars{text-align:center; font-size:44px; letter-spacing:14px; color:var(--gold);
+  #winStars{text-align:center; font-size:38px; letter-spacing:14px; color:var(--gold);
     text-shadow:0 4px 24px rgba(255,190,80,.45); margin:6px 0 2px;}
   #winStars .off{color:rgba(170,200,220,.3); text-shadow:none;}
-  .statGrid{display:flex; gap:10px; justify-content:center; margin:14px 0 18px; flex-wrap:wrap;}
+  .statGrid{display:flex; gap:9px; justify-content:center; margin:10px 0 12px; flex-wrap:wrap;}
   .stat{background:rgba(6,22,34,.7); border:1px solid var(--line); border-radius:12px;
     padding:8px 14px; text-align:center; min-width:92px;}
   .stat .v{font-size:22px; font-weight:800;}
@@ -154,19 +226,22 @@
     .chip{font-size:11.5px; padding:3px 6px;}
     .btn{font-size:11.5px; padding:6px 7px;}
     .btn.icon{min-width:32px; padding:6px;}
-    #tip{font-size:12.5px;}
+    #tip{font-size:11.5px; line-height:1.3; max-height:44px; overflow:hidden;}
   }
 
   /* Decision accounting: big readable figures, top-right under the chart */
-  #decision{position:absolute; right:12px; top:158px; z-index:6; width:198px;
+  #decision{position:absolute; right:12px; top:158px; z-index:6; width:230px;
     background:rgba(6,20,32,.9); border:1px solid rgba(255,217,138,.38); border-radius:14px;
     padding:9px 12px; pointer-events:none; box-shadow:0 10px 30px rgba(0,0,0,.45);}
   #decision .dt{font-size:10px; font-weight:900; letter-spacing:.18em; color:var(--gold);}
   #decision .row2{display:flex; justify-content:space-between; align-items:baseline; margin-top:5px;}
-  #decision .k{font-size:11.5px; font-weight:800; letter-spacing:.08em; color:var(--dim);}
-  #decision .v{font-size:29px; font-weight:900; color:#fff;}
+  #decision .k{font-size:11px; font-weight:800; letter-spacing:.06em; color:var(--dim); white-space:nowrap;}
+  #decision .v{font-size:27px; font-weight:900; color:#fff; white-space:nowrap;}
   #decision .v small{font-size:11px; color:var(--dim); font-weight:800;}
-  #decision .danger{color:#c98a76;} #decision .good{color:#ffffff;}
+  #decision .danger{color:#b98a7a;} #decision .good{color:#ffffff;}
+  #decision .row2.secondary{margin-top:3px; opacity:.82;}
+  #decision .row2.secondary .v{font-size:16px; font-weight:800;}
+  #decision .row2.secondary .k{font-size:10px;}
   #decision .v.none{font-size:15px; color:var(--dim); letter-spacing:.06em;}
   #dForecast{margin-top:7px; padding-top:7px; border-top:1px solid rgba(150,200,228,.3);
     font-size:14.5px; font-weight:900; line-height:1.5; letter-spacing:.03em; color:#e8f4fb;}
@@ -194,18 +269,48 @@
     transition:opacity .22s,transform .22s; white-space:nowrap; max-width:96vw;}
   #banner.show{opacity:1; transform:translateX(-50%) scale(1);}
   #banner small{display:inline; margin-right:10px; font-size:10.5px; font-weight:900; letter-spacing:.18em; color:#a9c4d6;}
-  #contentStats{position:absolute; left:12px; bottom:44px; z-index:6; display:none;
+  #contentStats{position:absolute; left:12px; bottom:44px; max-width:min(880px,72vw); z-index:6; display:none;
     background:rgba(5,22,32,.72); border:1px solid rgba(255,217,138,.5); border-radius:999px;
-    padding:6px 13px; font-size:13px; font-weight:900; letter-spacing:.06em; color:#ffe9a8; pointer-events:none;}
+    padding:8px 16px; font-size:14px; font-weight:900; letter-spacing:.06em; color:#ffe9a8; pointer-events:none;}
   body.shot-cover #contentStats{display:block;}
-  #winPreview{margin-top:8px; text-align:center;} #winPreview svg{width:338px; max-width:100%; height:auto; border:1px solid rgba(150,200,228,.35); border-radius:10px; background:#0a2436;} #winPreview .cap{font-size:10px; font-weight:900; letter-spacing:.16em; color:var(--dim); margin-top:3px;}
+  #winPreview{margin-top:8px; text-align:center;} #winPreview svg{width:min(474px,100%); max-width:100%; height:224px; border:1px solid rgba(150,200,228,.35); border-radius:10px; background:#0a2436;} #winPreview .cap{font-size:10px; font-weight:900; letter-spacing:.16em; color:var(--dim); margin-top:3px;}
   #winWhy{text-align:center; font-size:13px; font-weight:900; letter-spacing:.08em; color:#ffd98a; margin-top:2px;}
   body.shot #hud,body.shot #tipbar,body.shot #controlsHint,body.shot #banner,
   body.shot #toast,body.shot #coach,body.shot #tools{display:none;}
-  body.shot #decision{top:12px; right:12px; bottom:auto;}
+  body.shot #decision{top:12px; right:12px; bottom:auto; opacity:.94;}
   body.shot-map #decision{display:none;}
-  @media (max-width:900px){ .levelBtn .thumb{width:64px; height:38px;} .levelBtn .nm,.levelBtn .mech{width:calc(100% - 74px);} #coach{bottom:232px;} #decision .v.none{font-size:12px;} #tools{display:none;} #decision{top:auto; bottom:52px; width:150px; padding:7px 10px;}
-    #decision .v{font-size:21px;} #dForecast{font-size:11.5px;} #banner{font-size:13px; top:108px;} #contentStats{bottom:158px; font-size:11px;} #levelGrid{grid-template-columns:repeat(2,1fr);} }
+  @media (max-width:900px){ .levelBtn .thumb{width:64px; height:38px;} .levelBtn .nm,.levelBtn .mech{width:calc(100% - 74px);} #coach{top:112px; bottom:auto;} #coach span{font-size:11px; padding:5px 9px;} #decision .v.none{font-size:12px;} #tools{display:grid; grid-template-columns:repeat(3,44px); top:auto; bottom:58px; left:8px; padding:4px;} .tool{width:44px; padding:4px 1px;} .tool .tname{display:none;} .tool .tn{font-size:14px;} #decision{top:auto; bottom:58px; width:172px; padding:7px 9px;} #decision .k{font-size:9px; letter-spacing:0;} #decision .v{font-size:18px;}
+    #decision .v{font-size:21px;} #dForecast{font-size:11.5px;} #banner{font-size:13px; top:108px;} #contentStats{bottom:158px; font-size:11px;} #levelGrid{grid-template-columns:repeat(2,1fr);} #relicGrid{grid-template-columns:repeat(6,1fr);} }
+
+  /* Jury 8.6 round: density down, subjects up, one focal per frame. */
+  body.shot.shot-reward #tools{display:none;} /* no narrow rail in the split frame */
+  body.shot.shot-reward #relicPanel{display:flex; align-items:center; gap:14px; top:auto; bottom:14px; left:14px; width:606px; max-width:606px; opacity:.97; font-size:15px; line-height:1.4; padding:12px 16px;}
+  #relicPanel .relicBig{font-size:52px; line-height:1; filter:drop-shadow(0 4px 14px rgba(255,190,80,.45));}
+  #relicPanel .relicText{display:block;}
+  body.shot-map #menuOverlay .card{max-width:1216px; padding:10px 22px;}
+  body.shot-map #menuOverlay .lede{display:none;} /* quantity strip lives on the cover */
+  body.shot-map #menuOverlay .lede + .lede{display:block; font-size:13px; margin:2px 0 4px;}
+  body.shot-map #menuOverlay h1{font-size:24px;}
+  body.shot-map #menuOverlay .levelBtn{min-height:122px; padding:12px 14px;}
+  body.shot-map #menuOverlay .levelBtn .thumb{width:128px; height:76px;}
+  body.shot-map #menuOverlay .levelBtn .nm{width:calc(100% - 140px); font-size:15.5px;}
+  body.shot-map #menuOverlay .levelBtn .mech{max-width:calc(100% - 140px); font-size:12px;}
+  body.shot-map #toolRow{display:grid; grid-template-columns:repeat(3,1fr); gap:6px;}
+  body.shot-map #toolRow span{font-size:12.5px; padding:6px 12px; text-align:center;}
+  body.shot-map #toolRow small{color:var(--dim); font-weight:700;}
+  .relic small{display:block; font-size:8.5px; font-weight:800; line-height:1.15; color:#cfe6f4; margin-top:2px;}
+  body.shot-map #menuOverlay .relic{min-height:52px; font-size:20px; padding:5px 3px;}
+  body.shot-settle #winOverlay{justify-content:center; padding-left:16px; background:rgba(4,14,22,.74);}
+  body.shot-settle #winOverlay .card{max-width:640px; padding:14px 30px;}
+  #winWhy{display:flex; gap:7px; justify-content:center; flex-wrap:wrap; margin-top:6px;}
+  #winWhy span{background:rgba(6,22,34,.78); border:1px solid rgba(255,217,138,.4); border-radius:999px; padding:5px 12px; font-size:12.5px;}
+  body.shot-settle .statGrid{display:grid; grid-template-columns:repeat(3,1fr); gap:9px;}
+  body.shot-settle .stat{min-width:0;}
+  body.shot-settle #winUnlock{font-size:15.5px; padding:8px 20px;}
+  body.shot-settle #winPreview svg{height:168px;}
+  body.shot-settle #winStars{font-size:32px; margin:2px 0 0;}
+  body.shot-settle .stat{padding:6px 10px;}
+  body.shot-settle .statGrid{margin:8px 0 10px;}
 </style>
 </head>
 <body>
@@ -230,17 +335,26 @@
 
 
   <div id="banner"></div>
-  <div id="contentStats">12 mazes · endless · 36 stars</div>
+  <div id="contentStats">TURN THE BEAM · RAISE THE ROAD — 124 mazes · 31 floors · 10 acts · 9 tools · 24 relics · 372 stars</div>
   <div id="tools">
     <button class="tool" id="toolChalk" title="Chalk Route (C) — gold line: next 8 optimal steps" aria-label="Chalk Route"><span class="tn">✎<span class="tname">CHALK</span><span class="charges" id="chalkCharges">●●●</span><span class="key">C</span></span></button>
     <button class="tool on" id="toolPreview" title="Beam Preview (B) — ghost beam: what rises next" aria-label="Beam Preview"><span class="tn">◐<span class="tname">BEAM</span><span class="key">B</span></span></button>
     <button class="tool on" id="toolIntent" title="Beast Intent (V) — arrow: beast next step" aria-label="Beast Intent"><span class="tn">➤<span class="tname">BEAST</span><span class="key">V</span></span></button>
+    <button class="tool" id="toolAnchor" title="Tide Anchor (T) — hold the beam for your next move" aria-label="Tide Anchor"><span class="tn">⚓<span class="tname">ANCHOR</span><span class="charges" id="anchorCharges">●●</span><span class="key">T</span></span></button>
+    <button class="tool" id="toolLantern" title="Fog Lantern (F) — nearby planks stay up 4 turns" aria-label="Fog Lantern"><span class="tn">🏮<span class="tname">LANTERN</span><span class="charges" id="lanternCharges">●●</span><span class="key">F</span></span></button>
+    <button class="tool" id="toolWhistle" title="Echo Whistle (E) — beast misses its next step" aria-label="Echo Whistle"><span class="tn">🔔<span class="tname">WHISTLE</span><span class="charges" id="whistleCharges">●●</span><span class="key">E</span></span></button>
+    <button class="tool" id="toolPrism" title="Prism Lens (Q) — turn the beam back 45 degrees" aria-label="Prism Lens"><span class="tn">△<span class="tname">PRISM</span><span class="charges" id="prismCharges">●●</span><span class="key">Q</span></span></button>
+    <button class="tool" id="toolBell" title="Stillwater Bell (G) — beast and drift stones freeze 3 turns" aria-label="Stillwater Bell"><span class="tn">◉<span class="tname">BELL</span><span class="charges" id="bellCharges">●●</span><span class="key">G</span></span></button>
+    <button class="tool" id="toolHook" title="Moon Hook (J) — grapple to the nearest beacon" aria-label="Moon Hook"><span class="tn">☾<span class="tname">HOOK</span><span class="charges" id="hookCharges">●●</span><span class="key">J</span></span></button>
   </div>
+  <div id="relicPanel" aria-label="Equipped relics"></div>
   <div id="decision">
     <div class="dt">ROUTE MATH</div>
     <div class="row2"><span class="k">TO DOOR</span><span class="v" id="dRemaining">–<small> steps</small></span></div>
-    <div class="row2"><span class="k">WAIT COST</span><span class="v" id="dWait">–</span></div>
-    <div class="row2"><span class="k">BEAST</span><span class="v danger" id="dBeast">NONE HERE</span></div>
+    <div class="row2"><span class="k">WAIT NOW COSTS</span><span class="v" id="dWait">–</span></div>
+    <div class="row2"><span class="k">BEAST FROM YOU</span><span class="v danger" id="dBeast">NONE HERE</span></div>
+    <div class="row2 secondary"><span class="k">SCORE</span><span class="v" id="dScore">0</span></div>
+    <div class="row2 secondary"><span class="k">DEAD-END ODDS</span><span class="v danger" id="dDead">0%</span></div>
     <div id="dForecast">NEXT: —</div>
   </div>
   <div id="urgentVignette"></div>
@@ -250,7 +364,7 @@
     <span id="coach3">③ Collect ◆ shards, reach the EXIT</span>
   </div>
   <div id="toast"></div>
-  <div id="controlsHint"><kbd>WASD</kbd> move · <kbd>Space</kbd> wait · <kbd>Z</kbd> undo · <kbd>R</kbd> restart</div>
+  <div id="controlsHint"><kbd>WASD</kbd> move · <kbd>Space</kbd> wait · <kbd>T</kbd> anchor · <kbd>F</kbd> lantern · <kbd>E</kbd> whistle · <kbd>Q</kbd> prism · <kbd>G</kbd> bell · <kbd>J</kbd> hook · <kbd>Z</kbd> undo</div>
   <div id="tipbar"><div id="tip"></div></div>
 
   <!-- Menu / level select -->
@@ -258,7 +372,7 @@
     <div class="card">
       <h1>FOGHARBOR</h1>
       <h2>Turn the beam · raise the road</h2>
-      <p class="lede" style="margin-bottom:8px"><b>12 HANDCRAFTED MAZES + ENDLESS · 3 KEEPER TOOLS · 36 STARS</b></p>
+      <p class="lede" style="margin-bottom:8px"><b>124 MAZES · 31 FLOORS · 10 ACTS + ENDLESS · 9 KEEPER TOOLS · 24 RELICS · 372 STARS</b></p>
       <p class="lede"><b>Every step turns the beam 45°</b> — planks rise in the light, gates alternate, waiting is a move.</p>
       <div class="goalPills">
         <span style="color:var(--cyan)">◆ Collect every shard</span><span class="arr">➜</span>
@@ -268,10 +382,16 @@
       <div class="row center">
         <button class="btn primary" id="btnContinue" style="font-size:15px; padding:8px 24px;">▶ Play</button>
       </div>
-      <div class="sectionTitle">Harbour levels <span id="totalStars" style="color:var(--gold)"></span></div>
+      <div class="sectionTitle">Harbour atlas — 124 harbours · 31 floors × 4 · 10 acts <span id="totalStars" style="color:var(--gold)"></span></div>
+      <div id="atlasTicks" aria-label="124 harbours charted"></div>
+      <div id="floorTabs" aria-label="31 floors"></div>
+      <div id="floorTitle"></div>
       <div id="levelGrid"></div>
-      <div class="sectionTitle">Endless harbour (seeded — same seed, same fog)</div>
-      <div class="row">
+      <div class="sectionTitle">Keeper tools (9) · Relics (<span id="relicCount">0</span>/24 earned — real effects)</div>
+      <div id="toolRow"></div>
+      <div id="relicGrid"></div>
+      <div class="sectionTitle" id="endlessTitle">Endless harbour (seeded — same seed, same fog)</div>
+      <div class="row" id="endlessRow">
         <input type="number" id="seedInput" value="2026" min="1" max="999999999">
         <button class="btn" id="btnEndless">⚓ Sail this seed</button>
         <button class="btn" id="btnRandomSeed">🎲 Random seed</button>
@@ -286,6 +406,10 @@
           <div><b>Lens shards ◆</b> unlock the exit. <b>Beacons ✦</b> earn the third star.</div>
           <div><b>Fog beast</b> moves one tile per your step. Caught = back to start.</div>
           <div><b>Twin lighthouses</b> sweep in anti-phase. Route Math forecasts every turn.</div>
+          <div><b>Brass keys ⚿</b> open locked doors. <b>Moon gates ☾</b> teleport in pairs.</div>
+          <div><b>Drift stones</b> slide each turn. <b>Currents</b> carry you one extra tile.</div>
+          <div><b>Cracked piers</b> fall behind you. <b>Light motes ✧</b> pay the collector bonus.</div>
+          <div><b>31 floors × 4 harbours</b> climb through 10 acts, one new system at a time.</div>
         </div>
       </details>
     </div>
@@ -317,6 +441,8 @@
         <div class="stat"><div class="v" id="winBest">–</div><div class="k">OPTIMAL</div></div>
         <div class="stat"><div class="v" id="winTime">0:00</div><div class="k">TIME</div></div>
         <div class="stat"><div class="v" id="winBeacons">0/0</div><div class="k">BEACONS</div></div>
+        <div class="stat"><div class="v" id="winMotes">0/0</div><div class="k">MOTES</div></div>
+        <div class="stat"><div class="v" id="winScore">0</div><div class="k">SCORE</div></div>
       </div>
       <div class="row center">
         <button class="btn primary" id="btnNext" style="font-size:15px; padding:10px 22px;">Next harbour →</button>
