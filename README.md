@@ -92,7 +92,7 @@ to this entry; there are no external assets.
 | `game/src/anim.js` | Walk springs and gait posing: velocity-preserving steps, footfalls, lantern/hat/coat secondary motion (shared by browser + tests) |
 | `game/src/main.js` | Screens, input, animation, progress, screenshot staging (`?shot=cover\|map\|reward\|settle\|crossed\|urgent\|endless`) |
 | `game/src/audio.js` | Procedural WebAudio sounds |
-| `tests/run.mjs` | Automated tests (11,022): every one of 124 levels solver-verified and replayed to a win, every floor 4/4 completable, campaign scale (124 mazes/31 floors/10 acts/9 tools/24 relics), each new mechanic and tool triggered, relic unlocks/mods, score/dead-end accounting, maze-structure checks, screenshot staging, all-English scan, 60-seed generator sweep |
+| `tests/run.mjs` | Automated tests (11,440): every one of 124 levels solver-verified and replayed to a win, every floor 4/4 completable, campaign scale (124 mazes/31 floors/10 acts/9 tools/24 relics), each new mechanic and tool triggered, relic unlocks/mods, score/dead-end accounting, maze-structure checks, screenshot staging, all-English scan, 60-seed generator sweep |
 | `main.ts` | make.fun entry program: copies `game/` + `screenshots/` to the output dir, writes `dossier.json` |
 | `vendor/makefun-game.ts` | Official kit library, unchanged |
 
