@@ -60,7 +60,24 @@
     border:1px solid rgba(160,210,240,.45); border-radius:18px; padding:20px 28px;
     max-width:760px; width:100%; max-height:94vh; overflow:auto;
     box-shadow:0 24px 70px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.08);}
-  .card h1{font-size:34px; letter-spacing:.04em; text-align:center;}
+  .card h1{font-size:34px; letter-spacing:.04em; text-align:center;
+    background:linear-gradient(180deg,#fff3d6,#ffd98a 55%,#e0a83e);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    filter:drop-shadow(0 2px 10px rgba(255,190,80,.25));}
+  .goalPills{display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin:2px 0 14px;}
+  .goalPills span{background:rgba(6,22,34,.75); border:1px solid var(--line); border-radius:999px;
+    padding:6px 14px; font-size:13px; font-weight:800;}
+  .goalPills .arr{border:none; background:none; padding:6px 0; color:var(--dim);}
+  /* Coach strip: first-level 3-step goal, readable in 3 seconds */
+  #coach{position:absolute; left:50%; bottom:52px; transform:translateX(-50%); z-index:6;
+    display:flex; gap:8px; pointer-events:none; max-width:96vw; flex-wrap:wrap; justify-content:center;}
+  #coach span{background:rgba(8,26,39,.9); border:1px solid var(--line); border-radius:999px;
+    padding:7px 14px; font-size:13px; font-weight:700; color:var(--dim); white-space:nowrap;
+    transition:all .25s;}
+  #coach span.on{color:#1c1206; background:linear-gradient(180deg,#ffd98a,#e8aa45);
+    border-color:#f0c06a; box-shadow:0 4px 18px rgba(255,190,80,.35);}
+  #coach span.done{color:#b8ffd8; border-color:rgba(120,255,190,.6);}
+  #coach.hidden{display:none;}
   .card h2{font-size:15px; font-weight:700; letter-spacing:.22em; color:var(--gold);
     text-align:center; margin:4px 0 10px; text-transform:uppercase;}
   .card .lede{text-align:center; color:#cfe6f4; font-size:14.5px; line-height:1.6; margin-bottom:16px;}
@@ -149,6 +166,11 @@
   </div>
 
   <div id="urgentVignette"></div>
+  <div id="coach" class="hidden">
+    <span id="coach1">① Move — every step turns the beam 45°</span>
+    <span id="coach2">② Planks rise in the light · Space waits</span>
+    <span id="coach3">③ Collect ◆ shards, reach the EXIT</span>
+  </div>
   <div id="toast"></div>
   <div id="controlsHint">
     <kbd>←↑↓→</kbd>/<kbd>WASD</kbd> move · <kbd>Space</kbd> wait<br>
@@ -165,6 +187,11 @@
         planks float up only where the light falls, fog roads exist only while lit,
         and tide gates open on alternate angles. Collect the <b>lens shards ◆</b>,
         light the beacons ✦, and reach the lighthouse door. Waiting is a move too.</p>
+      <div class="goalPills">
+        <span style="color:var(--cyan)">◆ Collect every shard</span><span class="arr">➜</span>
+        <span style="color:var(--amber)">✦ Light the beacons</span><span class="arr">➜</span>
+        <span style="color:#b8ffd8">Reach the EXIT door</span>
+      </div>
       <div class="row center">
         <button class="btn primary" id="btnContinue" style="font-size:16px; padding:11px 26px;">▶ Play</button>
       </div>
